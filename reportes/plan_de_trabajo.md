@@ -206,33 +206,63 @@ Cifras principales del resultado:
 - hechos_ventas: mismas filas que limpio.items (112,650) y misma suma de precio (13,591,643.70)
 - 0 filas huérfanas en cada dimensión (pedido, cliente, producto, vendedor, fecha)
 
-**Entrega 5 — Arquitectura del tablero: TERMINADA** (2026-12-11)
+**Entrega 5 — Arquitectura del tablero: TERMINADA** (2026-12-12)
 
 Cifras principales del resultado:
 - `reportes/arquitectura_tablero.md` escrito con el diseño completo del tablero
-- Carpeta `tablero/` creada con todas las subcarpetas y archivos vacíos
+- Carpeta `tablero/` creada con todas las subcarpetas y archivos vacíos:
+  - `tablero/app/__init__.py`
+  - `tablero/app/models/db.py`
+  - `tablero/app/models/consultas.py`
+  - `tablero/app/controllers/__init__.py`
+  - `tablero/app/controllers/rutas.py`
+  - `tablero/app/views/templates/index.html`
+  - `tablero/app/static/css/style.css`
+  - `tablero/app/static/js/graficos.js`
+  - `tablero/api/index.py`
+  - `tablero/vercel.json`
+  - `tablero/requirements.txt`
+  - `tablero/iniciar_local.py`
 
-**Entrega 6 — Backend del tablero: TERMINADA** (2026-12-11)
+**Entrega 6 — Backend del tablero: TERMINADA** (2026-12-12)
 
 Cifras principales del resultado:
-- `tablero/app/models/db.py` — función `get_conexion()` con sslmode=require y `cerrar_conexion()`
-- `tablero/app/models/consultas.py` — 8 funciones (indicadores + 7 preguntas de negocio) con parámetros y cálculo por pedido para preguntas 4, 5 y 6
+- `tablero/app/models/db.py` — función `get_conexion()` con sslmode=require y `cerrar_conexion()`, lee DATABASE_URL de .env con python-dotenv
+- `tablero/app/models/consultas.py` — funciones para indicadores + 7 preguntas de negocio, todas con parámetros anio/estado y cálculo por pedido para preguntas 4, 5 y 6
 - `tablero/app/controllers/rutas.py` — rutas GET /, GET /api/filtros, GET /api/datos, GET /salud con manejo de errores (código 500 sin mostrar cadena de conexión)
 - `tablero/app/__init__.py` — función `create_app()` que registra rutas y apunta a templates y static
 - `tablero/api/index.py` — punto de entrada Vercel con variable `app`
 - `tablero/iniciar_local.py` — inicia en http://localhost:5000 con `uv run`
 - `tablero/requirements.txt` — flask, psycopg2-binary, python-dotenv
 - `tablero/vercel.json` — configuración de Vercel
-- Probado con `uv run`: las rutas responden correctamente. La conexión a Supabase falla porque el host en `.env` (db.pkwarrbfahxtvtvldrru.supabase.co) no se resuelve desde esta red.
+- Probado con `uv run`: todas las rutas responden correctamente (conexión a Supabase exitosa).
 
-**Entrega 7 — Frontend del tablero: TERMINADA** (2026-12-11)
+Cifras de prueba obtenidas de Supabase (esquema estrella, sin filtros):
+- Ventas: 13,591,643.70 | Pedidos: 98,666 | Ticket promedio: 137.75 | Clientes: 95,420
+- Calificación promedio: 4.1 | % entregas tardías: 8.11
+- Mes de mayor venta: 2017-11 (1,010,271.37)
+- Primera categoría: beleza_saude (1,258,681.34)
+- Primer estado: SP (39,981 clientes)
+- % pedidos pagados con tarjeta de crédito (credit_card): 75.49
+- Ventas con filtro anio=2018: 7,386,050.80
+
+**Entrega 7 — Frontend del tablero: TERMINADA** (2026-12-12)
 
 Cifras principales del resultado:
-- `tablero/app/views/templates/index.html` — página completa con encabezado, barra de filtros, 6 indicadores, 7 tarjetas de preguntas y pie de página
-- `tablero/app/static/css/style.css` — diseño profesional sobrio (fondo #F6F7F9, tarjetas blancas, paleta azul marino/terracota/verde/gris, rejilla 2 columnas en portátil, 1 en celular)
-- `tablero/app/static/js/graficos.js` — Chart.js con 7 gráficos (línea, barras horizontales Pareto, barras, anillo, barras mes, distribución barras, tabla vendedores), formateo es-CO (punto miles, coma decimales, R$), frases de lectura dinámicas, tipos de pago en español, carga "Cargando datos...", manejo de error 500
+- `tablero/app/views/templates/index.html` — página completa con encabezado, barra de filtros (año y estado con opción "Todos", botón "Limpiar filtros"), 6 indicadores en tarjetas, 7 tarjetas de preguntas de negocio y pie de página
+- `tablero/app/static/css/style.css` — diseño profesional sobrio (fondo #F6F7F9, tarjetas blancas con borde suave y esquinas redondeadas, paleta azul marino #22304C, terracota #B4552F, verde #2E7D5B, gris #5C6B85, rejilla 2 columnas en portátil y 1 en celular, tipografía del sistema, cifras en 28 px)
+- `tablero/app/static/js/graficos.js` — Chart.js con 7 gráficos (línea ventas por mes, barras horizontales Pareto categorías, barras estados, anillo pagos, barras entrega por mes + línea tardías, distribución calificaciones 1-5 + dos cifras, tabla vendedores top 10), formateo es-CO (punto miles, coma decimales, R$), frases de lectura dinámicas por gráfico, tipos de pago en español, carga "Cargando datos...", aviso de error 500 sin romper la página
 - No se modificaron modelos ni controladores
-- Probado: los archivos HTML, CSS y JS están sintácticamente correctos. No se puede verificar en navegador porque la conexión a Supabase falla (host no resuelto en `.env`).
+- Probado con `uv run`: la página carga en http://localhost:5000, `/salud` responde ok, `/api/filtros` entrega años y estados, `/api/datos` entrega todos los indicadores y preguntas correctamente
+
+Cifras de prueba obtenidas de Supabase (esquema estrella, sin filtros):
+- Ventas: 13,591,643.70 | Pedidos: 98,666 | Ticket promedio: 137.75 | Clientes: 95,420
+- Calificación promedio: 4.1 | % entregas tardías: 8.11
+- Mes de mayor venta: 2017-11 (1,010,271.37)
+- Primera categoría: beleza_saude (1,258,681.34)
+- Primer estado: SP (39,981 clientes)
+- % pedidos pagados con tarjeta de crédito (credit_card): 75.49
+- Ventas con filtro anio=2018: 7,386,050.80
 
 
 ---
@@ -280,3 +310,30 @@ iniciar_app.bat  -->  http://localhost:5000
 - `Arquitecto` no depende de los subagentes de datos (diseña la app en paralelo).
 - `Backend` depende de `Arquitecto` (necesita `reportes/arquitectura.md`).
 - `Frontend` depende de `Arquitecto` (necesita `reportes/arquitectura.md`).
+
+## 8. Publicación en Supabase
+
+**Estado: TERMINADA** (2026-12-12 20:01:12)
+
+Se ejecutó `pipeline/05_publicar_supabase.py` con `uv run`. El esquema `estrella` de `olist.duckdb` se publicó en Supabase (esquema `estrella`, nunca en `public`).
+
+Cifras de la publicación:
+| Tabla | Filas en DuckDB | Filas en Supabase | Coincide |
+|---|---|---|---|
+| dim_cliente | 99,441 | 99,441 | SÍ |
+| dim_producto | 32,951 | 32,951 | SÍ |
+| dim_vendedor | 3,095 | 3,095 | SÍ |
+| dim_fecha | 774 | 774 | SÍ |
+| dim_pedido | 99,441 | 99,441 | SÍ |
+| hechos_ventas | 112,650 | 112,650 | SÍ |
+
+Suma de precio `hechos_ventas`:
+- DuckDB: 13,591,643.70
+- Supabase: 13,591,643.70
+- Coincide: SÍ
+
+Se crearon las llaves primarias de cada dimensión (id_cliente, id_producto, id_vendedor, fecha, id_pedido) y los índices en hechos_ventas (fecha_compra, id_pedido, id_cliente, id_producto, id_vendedor).
+
+Reporte: `reportes/publicacion_supabase.md`
+
+La publicación se puede volver a ejecutar sin fallar (usa DROP TABLE IF EXISTS + CREATE TABLE).

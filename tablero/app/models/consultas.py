@@ -1,89 +1,164 @@
-"""Consultas SQL para el tablero analítico Olist.
+from decimal import Decimal
+from datetime import date
 
-Una función por pregunta de negocio y una para los indicadores.
-Todas reciben `anio` y `estado` opcionales y usan parámetros.
-Respeta las definiciones de negocio de AGENTS.md.
-"""
+import psycopg2.extras
 
 
-def _where_filtros(anio=None, estado=None, alias="h"):
-    """Construye JOINs y cláusula WHERE para filtrar hechos_ventas por año y estado.
+def _convertir_fila(fila):
+    """Convierte una fila (dict) de psycopg2 a tipos serializables en JSON."""
+    resultado = {}
+    for clave, valor in fila.items():
+        if isinstance(valor, Decimal):
+            resultado[clave] = float(valor)
+        elif isinstance(valor, date):
+            resultado[clave] = valor.isoformat()
+        else:
+            resultado[clave] = valor
+    return resultado
 
-    Retorna (joins_sql, where_sql, params).
-    """
-    joins = []
-    where = []
+
+def _ejecutar(conn, sql, params=None):
+    """Ejecuta una consulta SELECT con parámetros y devuelve lista de dicts."""
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute(sql, params or [])
+    filas = cur.fetchall()
+    cur.close()
+    return [_convertir_fila(f) for f in filas]
+
+
+def _clausula_filtros(anio, estado, alias_fecha="df", alias_cliente="dc"):
+    """Devuelve (clausula WHERE, lista de parametros) para filtros opcionales."""
+    condiciones = []
     params = []
-
-    if anio:
-        joins.append(f"JOIN estrella.dim_fecha f ON f.fecha = {alias}.fecha_compra")
-        where.append("f.anio = %s")
+    if anio is not None:
+        condiciones.append(f"{alias_fecha}.anio = %s")
         params.append(anio)
-
-    if estado:
-        joins.append(f"JOIN estrella.dim_cliente c ON c.id_cliente = {alias}.id_cliente")
-        where.append("c.estado = %s")
+        condiciones.append(f"{alias_fecha}.anio = %s")  # para el IS NULL del patrón
+        params.append(anio)
+    else:
+        condiciones.append("1 = 1")
+    if estado is not None:
+        condiciones.append(f"{alias_cliente}.estado = %s")
         params.append(estado)
+        condiciones.append(f"{alias_cliente}.estado = %s")
+        params.append(estado)
+    else:
+        condiciones.append("1 = 1")
+    return " WHERE " + " AND ".join(condiciones), params
 
-    join_str = " ".join(joins)
-    where_str = " WHERE " + " AND ".join(where) if where else ""
-    return join_str, where_str, params
 
+def _clausula_filtros_simple(anio, estado, alias_fecha="df", alias_cliente="dc"):
+    """Devuelve (clausula WHERE, lista de parametros) usando patron IS NULL o valor."""
+    condiciones = []
+    params = []
+    if anio is not None:
+        condiciones.append(f"(%s IS NULL OR {alias_fecha}.anio = %s)")
+        params.extend([anio, anio])
+    if estado is not None:
+        condiciones.append(f"(%s IS NULL OR {alias_cliente}.estado = %s)")
+        params.extend([estado, estado])
+    if condiciones:
+        return " WHERE " + " AND ".join(condiciones), params
+    return "", params
+
+
+def _pedidos_filtrados_sql(anio, estado):
+    """CTE que devuelve id_pedido distintos y fecha_compra de hechos_ventas con filtros aplicados."""
+    where, params = _clausula_filtros_simple(anio, estado, "df", "dc")
+    sql = f"""
+        SELECT DISTINCT hv.id_pedido, hv.fecha_compra
+        FROM estrella.hechos_ventas hv
+        LEFT JOIN estrella.dim_fecha df ON hv.fecha_compra = df.fecha
+        LEFT JOIN estrella.dim_cliente dc ON hv.id_cliente = dc.id_cliente
+        {where}
+    """
+    return sql, params
+
+
+# ============================================================
+# Filtros
+# ============================================================
+
+def obtener_filtros(conn):
+    """Devuelve los años y estados disponibles para los filtros."""
+    anios = _ejecutar(
+        conn,
+        "SELECT DISTINCT anio FROM estrella.dim_fecha ORDER BY anio",
+    )
+    estados = _ejecutar(
+        conn,
+        "SELECT DISTINCT estado FROM estrella.dim_cliente ORDER BY estado",
+    )
+    return {
+        "anios": [r["anio"] for r in anios],
+        "estados": [r["estado"] for r in estados],
+    }
+
+
+# ============================================================
+# Indicadores globales
+# ============================================================
 
 def obtener_indicadores(conn, anio=None, estado=None):
-    """Indicadores principales: ventas, flete, pedidos, ticket_promedio,
-    clientes, calificacion_promedio, porcentaje_entrega_tardia."""
-    joins, where, params = _where_filtros(anio, estado, "h")
+    """Calcula los indicadores globales del tablero."""
+    where, params = _clausula_filtros_simple(anio, estado, "df", "dc")
 
-    with conn.cursor() as cur:
-        cur.execute(f"""
-            SELECT
-                COALESCE(SUM(h.precio), 0) as ventas,
-                COALESCE(SUM(h.flete), 0) as flete,
-                COUNT(DISTINCT h.id_pedido) as pedidos
-            FROM estrella.hechos_ventas h
-            {joins}{where}
-        """, params)
-        row = cur.fetchone()
-        ventas = float(row[0]) if row[0] else 0.0
-        flete = float(row[1]) if row[1] else 0.0
-        pedidos = int(row[2]) if row[2] else 0
+    sql = f"""
+        SELECT
+            COALESCE(SUM(hv.precio), 0) AS ventas,
+            COALESCE(SUM(hv.flete), 0) AS flete,
+            COUNT(DISTINCT hv.id_pedido) AS pedidos,
+            COUNT(DISTINCT dc.id_cliente_unico) AS clientes
+        FROM estrella.hechos_ventas hv
+        LEFT JOIN estrella.dim_fecha df ON hv.fecha_compra = df.fecha
+        LEFT JOIN estrella.dim_cliente dc ON hv.id_cliente = dc.id_cliente
+        {where}
+    """
+    fila = _ejecutar(conn, sql, params)[0]
 
+    ventas = float(fila["ventas"] or 0)
+    flete = float(fila["flete"] or 0)
+    pedidos = int(fila["pedidos"] or 0)
+    clientes = int(fila["clientes"] or 0)
     ticket_promedio = round(ventas / pedidos, 2) if pedidos > 0 else 0.0
 
-    # Clientes: id_cliente_unico distintos
-    joins_c, where_c, params_c = _where_filtros(anio, estado, "h")
-    with conn.cursor() as cur:
-        cur.execute(f"""
-            SELECT COUNT(DISTINCT c.id_cliente_unico)
-            FROM estrella.hechos_ventas h
-            JOIN estrella.dim_cliente c ON c.id_cliente = h.id_cliente
-            {where_c}
-        """, params_c)
-        clientes = int(cur.fetchone()[0])
+    # Calificación promedio y entrega tardía se calculan por pedido
+    pf_sql, pf_params = _pedidos_filtrados_sql(anio, estado)
 
-    # Calificación promedio y entrega tardía desde dim_pedido (por pedido)
-    joins_p, where_p, params_p = _where_filtros(anio, estado, "h")
-    with conn.cursor() as cur:
-        cur.execute(f"""
-            SELECT
-                COALESCE(AVG(p.calificacion), 0) as calificacion_promedio,
-                COALESCE(COUNT(*) FILTER (WHERE p.entrega_tardia = true), 0) as pedidos_tardios,
-                COUNT(*) as total_pedidos
-            FROM (
-                SELECT DISTINCT h.id_pedido
-                FROM estrella.hechos_ventas h
-                {joins_p}{where_p}
-            ) hp
-            JOIN estrella.dim_pedido p ON p.id_pedido = hp.id_pedido
-        """, params_p)
-        row = cur.fetchone()
-        calificacion_promedio = float(row[0]) if row[0] else 0.0
-        pedidos_tardios = int(row[1]) if row[1] else 0
-        total_pedidos = int(row[2]) if row[2] else 0
+    sql_cal = f"""
+        WITH pedidos_filtrados AS (
+            {pf_sql}
+        )
+        SELECT AVG(dp.calificacion) AS calificacion_promedio
+        FROM pedidos_filtrados pf
+        JOIN estrella.dim_pedido dp ON pf.id_pedido = dp.id_pedido
+        WHERE dp.calificacion IS NOT NULL
+    """
+    fila_cal = _ejecutar(conn, sql_cal, pf_params)[0]
+    calificacion_promedio = round(float(fila_cal["calificacion_promedio"] or 0), 2)
 
+    sql_entrega = f"""
+        WITH pedidos_filtrados AS (
+            {pf_sql}
+        ),
+        pedidos_entrega AS (
+            SELECT pf.id_pedido, dp.entrega_tardia
+            FROM pedidos_filtrados pf
+            JOIN estrella.dim_pedido dp ON pf.id_pedido = dp.id_pedido
+            WHERE dp.dias_entrega IS NOT NULL
+        )
+        SELECT
+            COUNT(*) AS total_con_entrega,
+            COUNT(CASE WHEN entrega_tardia THEN 1 END) AS pedidos_tardios
+        FROM pedidos_entrega
+    """
+    fila_ent = _ejecutar(conn, sql_entrega, pf_params)[0]
+    total_con_entrega = int(fila_ent["total_con_entrega"] or 0)
+    pedidos_tardios = int(fila_ent["pedidos_tardios"] or 0)
     porcentaje_entrega_tardia = (
-        round(pedidos_tardios / total_pedidos * 100, 2) if total_pedidos > 0 else 0.0
+        round(pedidos_tardios / total_con_entrega * 100, 2)
+        if total_con_entrega > 0
+        else 0.0
     )
 
     return {
@@ -92,229 +167,248 @@ def obtener_indicadores(conn, anio=None, estado=None):
         "pedidos": pedidos,
         "ticket_promedio": ticket_promedio,
         "clientes": clientes,
-        "calificacion_promedio": round(calificacion_promedio, 2),
+        "calificacion_promedio": calificacion_promedio,
         "porcentaje_entrega_tardia": porcentaje_entrega_tardia,
     }
 
 
+# ============================================================
+# Pregunta 1: Ventas y evolución mensual
+# ============================================================
+
 def obtener_ventas_por_mes(conn, anio=None, estado=None):
-    """Evolución de las ventas mes a mes."""
-    joins, where, params = _where_filtros(anio, estado, "h")
+    where, params = _clausula_filtros_simple(anio, estado, "df", "dc")
+    sql = f"""
+        SELECT df.anio, df.mes, SUM(hv.precio) AS ventas
+        FROM estrella.hechos_ventas hv
+        JOIN estrella.dim_fecha df ON hv.fecha_compra = df.fecha
+        LEFT JOIN estrella.dim_cliente dc ON hv.id_cliente = dc.id_cliente
+        {where}
+        GROUP BY df.anio, df.mes
+        ORDER BY df.anio, df.mes
+    """
+    filas = _ejecutar(conn, sql, params)
+    resultado = []
+    for r in filas:
+        mes = f"{r['anio']}-{r['mes']:02d}"
+        resultado.append({"mes": mes, "ventas": round(float(r["ventas"] or 0), 2)})
+    return resultado
 
-    with conn.cursor() as cur:
-        cur.execute(f"""
-            SELECT
-                TO_CHAR(f.fecha, 'YYYY-MM') as mes,
-                COALESCE(SUM(h.precio), 0) as ventas,
-                COUNT(DISTINCT h.id_pedido) as pedidos
-            FROM estrella.hechos_ventas h
-            JOIN estrella.dim_fecha f ON f.fecha = h.fecha_compra
-            {joins}{where}
-            GROUP BY TO_CHAR(f.fecha, 'YYYY-MM')
-            ORDER BY mes
-        """, params)
-        return [
-            {"mes": r[0], "ventas": round(float(r[1]), 2), "pedidos": int(r[2])}
-            for r in cur.fetchall()
-        ]
 
+# ============================================================
+# Pregunta 2: Categorías (Pareto)
+# ============================================================
 
 def obtener_categorias(conn, anio=None, estado=None):
-    """Top 10 categorías con ventas y porcentaje acumulado (Pareto)."""
-    joins, where, params = _where_filtros(anio, estado, "h")
-
-    with conn.cursor() as cur:
-        cur.execute(f"""
-            SELECT
-                p.categoria as categoria,
-                COALESCE(SUM(h.precio), 0) as ventas
-            FROM estrella.hechos_ventas h
-            JOIN estrella.dim_producto p ON p.id_producto = h.id_producto
-            {joins}{where}
-            GROUP BY p.categoria
-            ORDER BY ventas DESC
-            LIMIT 10
-        """, params)
-        filas = cur.fetchall()
-
-    total_ventas = sum(float(r[1]) for r in filas)
-    resultado = []
+    where, params = _clausula_filtros_simple(anio, estado, "df", "dc")
+    sql = f"""
+        SELECT dp.categoria, SUM(hv.precio) AS ventas
+        FROM estrella.hechos_ventas hv
+        JOIN estrella.dim_producto dp ON hv.id_producto = dp.id_producto
+        LEFT JOIN estrella.dim_fecha df ON hv.fecha_compra = df.fecha
+        LEFT JOIN estrella.dim_cliente dc ON hv.id_cliente = dc.id_cliente
+        {where}
+        GROUP BY dp.categoria
+        ORDER BY ventas DESC
+        LIMIT 10
+    """
+    filas = _ejecutar(conn, sql, params)
+    total_ventas = sum(float(r["ventas"] or 0) for r in filas)
     acumulado = 0.0
-    for categoria, ventas in filas:
-        ventas = float(ventas)
-        acumulado += ventas
-        porcentaje_acumulado = round(acumulado / total_ventas * 100, 2) if total_ventas > 0 else 0.0
+    resultado = []
+    for r in filas:
+        v = float(r["ventas"] or 0)
+        acumulado += v
+        pct_acum = round(acumulado / total_ventas * 100, 2) if total_ventas > 0 else 0.0
         resultado.append({
-            "categoria": categoria,
-            "ventas": round(ventas, 2),
-            "porcentaje_acumulado": porcentaje_acumulado,
+            "categoria": r["categoria"],
+            "ventas": round(v, 2),
+            "porcentaje_acumulado": pct_acum,
         })
     return resultado
 
 
+# ============================================================
+# Pregunta 3: Estados de clientes
+# ============================================================
+
 def obtener_estados(conn, anio=None, estado=None):
-    """Top 10 estados de clientes con cantidad de clientes y ventas."""
-    joins, where, params = _where_filtros(anio, estado, "h")
+    where, params = _clausula_filtros_simple(anio, estado, "df", "dc")
+    sql = f"""
+        SELECT dc.estado, COUNT(DISTINCT dc.id_cliente_unico) AS clientes
+        FROM estrella.hechos_ventas hv
+        JOIN estrella.dim_cliente dc ON hv.id_cliente = dc.id_cliente
+        LEFT JOIN estrella.dim_fecha df ON hv.fecha_compra = df.fecha
+        {where}
+        GROUP BY dc.estado
+        ORDER BY clientes DESC
+        LIMIT 10
+    """
+    filas = _ejecutar(conn, sql, params)
+    return [
+        {"estado": r["estado"], "clientes": int(r["clientes"] or 0)}
+        for r in filas
+    ]
 
-    with conn.cursor() as cur:
-        cur.execute(f"""
-            SELECT
-                c.estado as estado,
-                COUNT(DISTINCT c.id_cliente_unico) as clientes,
-                COALESCE(SUM(h.precio), 0) as ventas
-            FROM estrella.hechos_ventas h
-            JOIN estrella.dim_cliente c ON c.id_cliente = h.id_cliente
-            {joins}{where}
-            GROUP BY c.estado
-            ORDER BY ventas DESC
-            LIMIT 10
-        """, params)
-        return [
-            {"estado": r[0], "clientes": int(r[1]), "ventas": round(float(r[2]), 2)}
-            for r in cur.fetchall()
-        ]
 
+# ============================================================
+# Pregunta 4: Formas de pago (por pedido)
+# ============================================================
 
 def obtener_pagos(conn, anio=None, estado=None):
-    """Porcentaje de pedidos por tipo de pago (calculado por pedido)."""
-    joins, where, params = _where_filtros(anio, estado, "h")
+    pf_sql, pf_params = _pedidos_filtrados_sql(anio, estado)
+    sql = f"""
+        WITH pedidos_filtrados AS (
+            {pf_sql}
+        )
+        SELECT dp.tipo_pago_principal AS tipo, COUNT(*) AS cantidad_pedidos
+        FROM pedidos_filtrados pf
+        JOIN estrella.dim_pedido dp ON pf.id_pedido = dp.id_pedido
+        GROUP BY dp.tipo_pago_principal
+        ORDER BY cantidad_pedidos DESC
+    """
+    filas = _ejecutar(conn, sql, pf_params)
+    total = sum(int(r["cantidad_pedidos"] or 0) for r in filas)
+    resultado = []
+    for r in filas:
+        cant = int(r["cantidad_pedidos"] or 0)
+        pct = round(cant / total * 100, 2) if total > 0 else 0.0
+        resultado.append({
+            "tipo": r["tipo"],
+            "porcentaje_pedidos": pct,
+        })
+    return resultado
 
-    with conn.cursor() as cur:
-        cur.execute(f"""
-            SELECT
-                p.tipo_pago_principal as tipo,
-                COUNT(*) as cantidad_pedidos
-            FROM (
-                SELECT DISTINCT h.id_pedido
-                FROM estrella.hechos_ventas h
-                {joins}{where}
-            ) hp
-            JOIN estrella.dim_pedido p ON p.id_pedido = hp.id_pedido
-            GROUP BY p.tipo_pago_principal
-            ORDER BY cantidad_pedidos DESC
-        """, params)
-        filas = cur.fetchall()
 
-    total_pedidos = sum(int(r[1]) for r in filas)
+# ============================================================
+# Pregunta 5: Entrega a tiempo (por pedido, solo con dias_entrega)
+# ============================================================
+
+def obtener_entrega_por_mes(conn, anio=None, estado=None):
+    pf_sql, pf_params = _pedidos_filtrados_sql(anio, estado)
+    sql = f"""
+        WITH pedidos_filtrados AS (
+            {pf_sql}
+        )
+        SELECT df.anio, df.mes,
+               AVG(dp.dias_entrega) AS dias_promedio,
+               COUNT(*) AS total_con_entrega,
+               COUNT(CASE WHEN dp.entrega_tardia THEN 1 END) AS pedidos_tardios
+        FROM pedidos_filtrados pf
+        JOIN estrella.dim_fecha df ON pf.fecha_compra = df.fecha
+        JOIN estrella.dim_pedido dp ON pf.id_pedido = dp.id_pedido
+        WHERE dp.dias_entrega IS NOT NULL
+        GROUP BY df.anio, df.mes
+        ORDER BY df.anio, df.mes
+    """
+    filas = _ejecutar(conn, sql, pf_params)
+    resultado = []
+    for r in filas:
+        total = int(r["total_con_entrega"] or 0)
+        tardios = int(r["pedidos_tardios"] or 0)
+        pct_tardio = round(tardios / total * 100, 2) if total > 0 else 0.0
+        resultado.append({
+            "mes": f"{r['anio']}-{r['mes']:02d}",
+            "dias_promedio": round(float(r["dias_promedio"] or 0), 2),
+            "porcentaje_tardio": pct_tardio,
+        })
+    return resultado
+
+
+# ============================================================
+# Pregunta 6: Satisfacción y entrega tardía (por pedido)
+# ============================================================
+
+def obtener_satisfaccion(conn, anio=None, estado=None):
+    pf_sql, pf_params = _pedidos_filtrados_sql(anio, estado)
+
+    # Distribución de calificaciones 1-5
+    sql_dist = f"""
+        WITH pedidos_filtrados AS (
+            {pf_sql}
+        )
+        SELECT dp.calificacion, COUNT(*) AS cantidad
+        FROM pedidos_filtrados pf
+        JOIN estrella.dim_pedido dp ON pf.id_pedido = dp.id_pedido
+        WHERE dp.calificacion IS NOT NULL
+        GROUP BY dp.calificacion
+        ORDER BY dp.calificacion
+    """
+    filas_dist = _ejecutar(conn, sql_dist, pf_params)
+    distribucion = {}
+    for r in filas_dist:
+        distribucion[str(r["calificacion"])] = int(r["cantidad"] or 0)
+
+    # Promedio a tiempo vs tardía (solo pedidos con dias_entrega)
+    sql_prom = f"""
+        WITH pedidos_filtrados AS (
+            {pf_sql}
+        ),
+        pedidos_entrega AS (
+            SELECT dp.calificacion, dp.entrega_tardia
+            FROM pedidos_filtrados pf
+            JOIN estrella.dim_pedido dp ON pf.id_pedido = dp.id_pedido
+            WHERE dp.dias_entrega IS NOT NULL AND dp.calificacion IS NOT NULL
+        )
+        SELECT
+            AVG(CASE WHEN NOT entrega_tardia THEN calificacion END) AS promedio_a_tiempo,
+            AVG(CASE WHEN entrega_tardia THEN calificacion END) AS promedio_tardio
+        FROM pedidos_entrega
+    """
+    filas_prom = _ejecutar(conn, sql_prom, pf_params)[0]
+
+    return {
+        "distribucion": distribucion,
+        "promedio_a_tiempo": round(float(filas_prom["promedio_a_tiempo"] or 0), 2),
+        "promedio_tardio": round(float(filas_prom["promedio_tardio"] or 0), 2),
+    }
+
+
+# ============================================================
+# Pregunta 7: Vendedores que más venden
+# ============================================================
+
+def obtener_vendedores(conn, anio=None, estado=None):
+    where, params = _clausula_filtros_simple(anio, estado, "df", "dc")
+    sql = f"""
+        SELECT dv.id_vendedor, dv.ciudad, dv.estado,
+               SUM(hv.precio) AS ventas,
+               COUNT(DISTINCT hv.id_pedido) AS pedidos
+        FROM estrella.hechos_ventas hv
+        JOIN estrella.dim_vendedor dv ON hv.id_vendedor = dv.id_vendedor
+        LEFT JOIN estrella.dim_fecha df ON hv.fecha_compra = df.fecha
+        LEFT JOIN estrella.dim_cliente dc ON hv.id_cliente = dc.id_cliente
+        {where}
+        GROUP BY dv.id_vendedor, dv.ciudad, dv.estado
+        ORDER BY ventas DESC
+        LIMIT 10
+    """
+    filas = _ejecutar(conn, sql, params)
     return [
         {
-            "tipo": r[0] or "sin_especificar",
-            "porcentaje_pedidos": round(int(r[1]) / total_pedidos * 100, 2) if total_pedidos > 0 else 0.0,
+            "id_vendedor": r["id_vendedor"],
+            "ciudad": r["ciudad"],
+            "estado": r["estado"],
+            "ventas": round(float(r["ventas"] or 0), 2),
+            "pedidos": int(r["pedidos"] or 0),
         }
         for r in filas
     ]
 
 
-def obtener_entrega_por_mes(conn, anio=None, estado=None):
-    """Días promedio de entrega y porcentaje tardío por mes.
-    Solo pedidos que tienen dias_entrega."""
-    joins, where, params = _where_filtros(anio, estado, "h")
+# ============================================================
+# Agregado: todos los datos para /api/datos
+# ============================================================
 
-    with conn.cursor() as cur:
-        cur.execute(f"""
-            SELECT
-                TO_CHAR(f.fecha, 'YYYY-MM') as mes,
-                COALESCE(AVG(p.dias_entrega), 0) as dias_promedio,
-                COALESCE(
-                    COUNT(*) FILTER (WHERE p.entrega_tardia = true)::numeric
-                    / NULLIF(COUNT(*), 0) * 100,
-                    0
-                ) as porcentaje_tardio
-            FROM (
-                SELECT DISTINCT h.id_pedido, h.fecha_compra
-                FROM estrella.hechos_ventas h
-                {joins}{where}
-            ) hp
-            JOIN estrella.dim_pedido p ON p.id_pedido = hp.id_pedido
-            JOIN estrella.dim_fecha f ON f.fecha = hp.fecha_compra
-            WHERE p.dias_entrega IS NOT NULL
-            GROUP BY TO_CHAR(f.fecha, 'YYYY-MM')
-            ORDER BY mes
-        """, params)
-        return [
-            {
-                "mes": r[0],
-                "dias_promedio": round(float(r[1]), 2) if r[1] else 0.0,
-                "porcentaje_tardio": round(float(r[2]), 2) if r[2] else 0.0,
-            }
-            for r in cur.fetchall()
-        ]
-
-
-def obtener_satisfaccion(conn, anio=None, estado=None):
-    """Distribución de calificaciones 1-5 y promedio a tiempo vs tardío."""
-    joins, where, params = _where_filtros(anio, estado, "h")
-
-    # Distribución de calificaciones
-    with conn.cursor() as cur:
-        cur.execute(f"""
-            SELECT
-                p.calificacion as calificacion,
-                COUNT(*) as cantidad
-            FROM (
-                SELECT DISTINCT h.id_pedido
-                FROM estrella.hechos_ventas h
-                {joins}{where}
-            ) hp
-            JOIN estrella.dim_pedido p ON p.id_pedido = hp.id_pedido
-            GROUP BY p.calificacion
-            ORDER BY p.calificacion
-        """, params)
-        distribucion = [
-            {"calificacion": int(r[0]), "cantidad": int(r[1])}
-            for r in cur.fetchall()
-        ]
-
-    # Promedio a tiempo vs tardío
-    with conn.cursor() as cur:
-        cur.execute(f"""
-            SELECT
-                COALESCE(AVG(p.calificacion) FILTER (WHERE p.entrega_tardia = false), 0) as promedio_a_tiempo,
-                COALESCE(AVG(p.calificacion) FILTER (WHERE p.entrega_tardia = true), 0) as promedio_tardio
-            FROM (
-                SELECT DISTINCT h.id_pedido
-                FROM estrella.hechos_ventas h
-                {joins}{where}
-            ) hp
-            JOIN estrella.dim_pedido p ON p.id_pedido = hp.id_pedido
-        """, params)
-        row = cur.fetchone()
-        promedio_a_tiempo = float(row[0]) if row[0] else 0.0
-        promedio_tardio = float(row[1]) if row[1] else 0.0
-
+def obtener_todos_los_datos(conn, anio=None, estado=None):
+    """Ejecuta todas las consultas con una sola conexión y devuelve el JSON del contrato."""
     return {
-        "distribucion": distribucion,
-        "promedio_a_tiempo": round(promedio_a_tiempo, 2),
-        "promedio_tardio": round(promedio_tardio, 2),
+        "indicadores": obtener_indicadores(conn, anio, estado),
+        "ventas_por_mes": obtener_ventas_por_mes(conn, anio, estado),
+        "categorias": obtener_categorias(conn, anio, estado),
+        "estados": obtener_estados(conn, anio, estado),
+        "pagos": obtener_pagos(conn, anio, estado),
+        "entrega_por_mes": obtener_entrega_por_mes(conn, anio, estado),
+        "satisfaccion": obtener_satisfaccion(conn, anio, estado),
+        "vendedores": obtener_vendedores(conn, anio, estado),
     }
-
-
-def obtener_vendedores(conn, anio=None, estado=None):
-    """Top 10 vendedores con ciudad, estado, ventas y pedidos."""
-    joins, where, params = _where_filtros(anio, estado, "h")
-
-    with conn.cursor() as cur:
-        cur.execute(f"""
-            SELECT
-                v.id_vendedor,
-                v.ciudad,
-                v.estado,
-                COALESCE(SUM(h.precio), 0) as ventas,
-                COUNT(DISTINCT h.id_pedido) as pedidos
-            FROM estrella.hechos_ventas h
-            JOIN estrella.dim_vendedor v ON v.id_vendedor = h.id_vendedor
-            {joins}{where}
-            GROUP BY v.id_vendedor, v.ciudad, v.estado
-            ORDER BY ventas DESC
-            LIMIT 10
-        """, params)
-        return [
-            {
-                "id_vendedor": r[0],
-                "ciudad": r[1],
-                "estado": r[2],
-                "ventas": round(float(r[3]), 2),
-                "pedidos": int(r[4]),
-            }
-            for r in cur.fetchall()
-        ]

@@ -1,53 +1,62 @@
 # Arquitectura del tablero analítico Olist
 
-## 1. Responsabilidad de cada archivo
+## 1. Propósito
 
-### Modelos
-| Archivo | Responsabilidad |
-|---------|-----------------|
-| `tablero/app/__init__.py` | Crea y configura la aplicación Flask mediante la función `create_app()`. Registra blueprints, configura variables de entorno y establece el contexto de la app. |
-| `tablero/app/models/db.py` | Gestiona la conexión a Supabase (PostgreSQL). Abre una conexión por petición con `sslmode=require`, la cierra al terminar. Expone una función `get_conexion()` que retorna una conexión psycopg2 lista para usar. |
-| `tablero/app/models/consultas.py` | Contiene una función por cada pregunta de negocio (7 funciones). Cada función ejecuta una consulta SELECT con parámetros contra el esquema `estrella` de Supabase y retorna los datos listos para serializar a JSON. No modifica ninguna tabla. |
+Un tablero web profesional en Python con Flask y arquitectura MVC que responde 7 preguntas de negocio sobre el marketplace Olist. No lleva agentes de IA adentro. Lee siempre del esquema estrella de Supabase (PostgreSQL) usando `DATABASE_URL`, tanto en local como publicado en Vercel. No lee `olist.duckdb`.
 
-### Controladores
-| Archivo | Responsabilidad |
-|---------|-----------------|
-| `tablero/app/controllers/rutas.py` | Define las rutas de Flask: `GET /`, `GET /api/filtros`, `GET /api/datos`, `GET /salud`. Recibe parámetros de consulta, llama a las funciones de `consultas.py` y retorna las respuestas (HTML o JSON). |
+## 2. Estructura de archivos y responsabilidades
 
-### Vistas
-| Archivo | Responsabilidad |
-|---------|-----------------|
-| `tablero/app/views/templates/index.html` | Página principal del tablero. Muestra los 7 indicadores, los 7 gráficos/tableros de las 7 preguntas y los controles de filtro (año y estado). Consume el JSON de `/api/datos`. |
+Todo reside dentro de la carpeta `tablero/` para poder publicarla sola en Vercel.
 
-### Estáticos
-| Archivo | Responsabilidad |
-|---------|-----------------|
-| `tablero/app/static/css/style.css` | Estilos del tablero: diseño claro, sobrio, en español, adaptado a portátil. Colores para estados (sin ejecutar, correcto, error, tardío, a tiempo). |
-| `tablero/app/static/js/graficos.js` | Lógica de frontend: llama a `/api/datos`, renderiza los 7 gráficos (líneas, barras, pastel, mapa de estados, etc.) y aplica los filtros. |
+| Ruta del archivo | Capa (MVC) | Responsabilidad |
+|---|---|---|
+| `tablero/app/__init__.py` | Modelo/Controlador | Crea la aplicación Flask mediante la función `create_app()`. Registra los blueprints/rutas y apunta a las carpetas de templates y static. |
+| `tablero/app/models/db.py` | Modelo | Función `get_conexion()` que abre una conexión a Supabase con `sslmode=require` leyendo `DATABASE_URL` de `.env` con python-dotenv, y función `cerrar_conexion()` que la cierra. Una conexión por petición. |
+| `tablero/app/models/consultas.py` | Modelo | Una función por pregunta de negocio (7 funciones) más las funciones de indicadores y de filtros. Todas reciben parámetros (año, estado) y ejecutan solo consultas `SELECT` con parámetros sobre el esquema `estrella` de Supabase. Nunca arman SQL pegando texto del usuario. |
+| `tablero/app/controllers/rutas.py` | Controlador | Define las rutas de Flask: `GET /`, `GET /api/filtros`, `GET /api/datos`, `GET /salud`. Cada ruta llama a las funciones del modelo y devuelve la respuesta (HTML o JSON) a la vista. Maneja errores con código 500 sin mostrar la cadena de conexión. |
+| `tablero/app/views/templates/index.html` | Vista | Página HTML única del tablero: encabezado, barra de filtros (año y estado), 6 indicadores, 7 tarjetas de preguntas con sus gráficos, y pie de página. Todo en español. |
+| `tablero/app/static/css/style.css` | Vista (estática) | Estilos del tablero: diseño profesional sobrio, fondo claro, tarjetas blancas, rejilla responsiva (2 columnas en portátil, 1 en celular). |
+| `tablero/app/static/js/graficos.js` | Vista (estática) | Chart.js con 7 gráficos: línea (ventas mes a mes), barras horizontales Pareto (categorías), barras (estados), anillo (pagos), barras mes (entrega), distribución barras (satisfacción), tabla vendedores. Formateo es-CO (punto miles, coma decimales, R$). |
+| `tablero/api/index.py` | Entrada Vercel | Punto de entrada para Vercel. Importa `create_app` desde `tablero.app` y expone la variable `app` para que Vercel la sirva como función serverless. |
+| `tablero/vercel.json` | Configuración | Configuración de despliegue en Vercel (ruta del punto de entrada, rutas de archivos estáticos si fuera necesario). |
+| `tablero/requirements.txt` | Dependencias | Librerías que necesita el tablero en Vercel: `flask`, `psycopg2-binary`, `python-dotenv`. Nunca `duckdb` ni `pandas`. |
+| `tablero/iniciar_local.py` | Entrada local | Inicia la aplicación en `http://localhost:5000` ejecutando `uv run`. Carga `.env`, crea la app con `create_app()` y arranca el servidor de desarrollo de Flask. |
 
-### Despliegue
-| Archivo | Responsabilidad |
-|---------|-----------------|
-| `tablero/api/index.py` | Punto de entrada para Vercel. Importa `create_app` de `tablero.app` y expone la variable `app` para que Vercel sirva la aplicación. |
-| `tablero/vercel.json` | Configuración de Vercel: rutas, entorno, funciones serverless. |
-| `tablero/requirements.txt` | Librerías para Vercel: `flask`, `psycopg2-binary`, `python-dotenv`. Nunca `duckdb` ni `pandas`. |
-| `tablero/iniciar_local.py` | Inicia el tablero localmente en `http://localhost:5000` usando `uv run`. Carga `.env` con `python-dotenv` y ejecuta `create_app()`. |
+## 3. Rutas de Flask
 
----
+### GET /
+Entrega la página del tablero (`index.html` renderizada). No recibe parámetros obligatorios. Los filtros se aplican desde el frontend llamando a `/api/datos`.
 
-## 2. Rutas de Flask
+### GET /api/filtros
+Entrega los valores disponibles para los filtros del tablero:
+- `anios`: lista de años de compra disponibles (ej. `[2016, 2017, 2018]`).
+- `estados`: lista de estados de Brasil con clientes (ej. `["SP", "RJ", "MG", ...]`).
 
-| Ruta | Método | Parámetros | Respuesta | Descripción |
-|------|--------|------------|-----------|-------------|
-| `GET /` | GET | Ninguna | HTML | Entrega la página principal del tablero (`index.html`). |
-| `GET /api/filtros` | GET | Ninguna | JSON | Entrega los años disponibles (Todos, 2016, 2017, 2018) y los estados de cliente disponibles. |
-| `GET /api/datos` | GET | `anio` (opcional), `estado` (opcional) | JSON | Entrega en un solo JSON todos los indicadores y las 7 preguntas, filtrados por año y/o estado. |
-| `GET /salud` | GET | Ninguna | JSON | Responde si la conexión a Supabase funciona, sin mostrar la cadena de conexión. |
+Respuesta JSON:
+```json
+{
+  "anios": [2016, 2017, 2018],
+  "estados": ["SP", "RJ", "MG", "RS", "PR", "SC", "BA"]
+}
+```
 
----
+### GET /api/datos
+Recibe parámetros opcionales por query string: `anio` (entero) y `estado` (texto). Entrega en un solo JSON todo lo que el tablero necesita: indicadores y las 7 preguntas de negocio.
 
-## 3. Contrato del JSON de `/api/datos`
+Contrato exacto del JSON de respuesta:
 
+| Llave | Tipo | Descripción | Ejemplo |
+|---|---|---|---|
+| `indicadores` | objeto | Cifras globales del tablero | `{ "ventas": 13591643.70, "flete": 2256599.44, "pedidos": 99441, "ticket_promedio": 136.68, "clientes": 96096, "calificacion_promedio": 4.12, "porcentaje_entrega_tardia": 12.5 }` |
+| `ventas_por_mes` | lista de objetos | Evolución de ventas mes a mes | `[ { "mes": "2017-01", "ventas": 450000.00 }, ... ]` |
+| `categorias` | lista de objetos | 10 primeras categorías con ventas y porcentaje acumulado (Pareto) | `[ { "categoria": "beleza_saude", "ventas": 2100000.00, "porcentaje_acumulado": 15.45 }, ... ]` |
+| `estados` | lista de objetos | 10 primeros estados con clientes | `[ { "estado": "SP", "clientes": 45000 }, ... ]` |
+| `pagos` | lista de objetos | Tipo de pago y porcentaje de pedidos | `[ { "tipo": "boleto", "porcentaje_pedidos": 45.2 }, ... ]` |
+| `entrega_por_mes` | lista de objetos | Días promedio de entrega y porcentaje tardío por mes | `[ { "mes": "2017-01", "dias_promedio": 12.3, "porcentaje_tardio": 10.5 }, ... ]` |
+| `satisfaccion` | objeto | Distribución de calificaciones 1-5 y promedio a tiempo vs tardía | `{ "distribucion": { "1": 200, "2": 500, "3": 1200, "4": 8000, "5": 88000 }, "promedio_a_tiempo": 4.3, "promedio_tardio": 3.1 }` |
+| `vendedores` | lista de objetos | 10 primeros vendedores con ciudad, estado, ventas y pedidos | `[ { "id_vendedor": "abc123", "ciudad": "Sao Paulo", "estado": "SP", "ventas": 150000.00, "pedidos": 1100 }, ... ]` |
+
+Ejemplo completo (valores ilustrativos):
 ```json
 {
   "indicadores": {
@@ -56,104 +65,83 @@
     "pedidos": 99441,
     "ticket_promedio": 136.68,
     "clientes": 96096,
-    "calificacion_promedio": 4.29,
-    "porcentaje_entrega_tardia": 8.10
+    "calificacion_promedio": 4.12,
+    "porcentaje_entrega_tardia": 12.5
   },
   "ventas_por_mes": [
-    { "mes": "2017-01", "ventas": 450000.00, "pedidos": 3200 },
-    { "mes": "2017-02", "ventas": 480000.00, "pedidos": 3400 }
+    { "mes": "2016-09", "ventas": 120000.00 },
+    { "mes": "2016-10", "ventas": 450000.00 }
   ],
   "categorias": [
-    { "categoria": "health_beauty", "ventas": 1258681.34, "porcentaje_acumulado": 9.26 },
-    { "categoria": "watches_gifts", "ventas": 1205005.68, "porcentaje_acumulado": 18.14 }
+    { "categoria": "beleza_saude", "ventas": 2100000.00, "porcentaje_acumulado": 15.45 },
+    { "categoria": "saude_seguranca", "ventas": 1800000.00, "porcentaje_acumulado": 28.70 }
   ],
   "estados": [
-    { "estado": "SP", "clientes": 45000, "ventas": 5200000.00 },
-    { "estado": "RJ", "clientes": 12000, "ventas": 1500000.00 }
+    { "estado": "SP", "clientes": 45000 },
+    { "estado": "RJ", "clientes": 12000 }
   ],
   "pagos": [
-    { "tipo": "credit_card", "porcentaje_pedidos": 65.4 },
-    { "tipo": "boleto", "porcentaje_pedidos": 19.2 }
+    { "tipo": "boleto", "porcentaje_pedidos": 45.2 },
+    { "tipo": "cartao_credito", "porcentaje_pedidos": 32.1 }
   ],
   "entrega_por_mes": [
-    { "mes": "2017-01", "dias_promedio": 12.5, "porcentaje_tardio": 8.1 },
-    { "mes": "2017-02", "dias_promedio": 11.8, "porcentaje_tardio": 6.4 }
+    { "mes": "2017-01", "dias_promedio": 12.3, "porcentaje_tardio": 10.5 }
   ],
   "satisfaccion": {
-    "distribucion": [
-      { "calificacion": 1, "cantidad": 1200 },
-      { "calificacion": 2, "cantidad": 2400 },
-      { "calificacion": 3, "cantidad": 8500 },
-      { "calificacion": 4, "cantidad": 25000 },
-      { "calificacion": 5, "cantidad": 62000 }
-    ],
-    "promedio_a_tiempo": 4.45,
-    "promedio_tardio": 2.57
+    "distribucion": { "1": 200, "2": 500, "3": 1200, "4": 8000, "5": 88000 },
+    "promedio_a_tiempo": 4.3,
+    "promedio_tardio": 3.1
   },
   "vendedores": [
-    { "id_vendedor": "abc123", "ciudad": "sao paulo", "estado": "SP", "ventas": 450000.00, "pedidos": 3200 },
-    { "id_vendedor": "def456", "ciudad": "rio de janeiro", "estado": "RJ", "ventas": 320000.00, "pedidos": 2400 }
+    { "id_vendedor": "v001", "ciudad": "Sao Paulo", "estado": "SP", "ventas": 150000.00, "pedidos": 1100 }
   ]
 }
 ```
 
-**Esquema de llaves:**
+### GET /salud
+Responde si la conexión a Supabase funciona. Respuesta JSON simple, por ejemplo `{ "estado": "ok" }` o `{ "estado": "error", "detalle": "..." }`. Nunca muestra la cadena de conexión ni la contraseña.
 
-| Llave | Tipo | Descripción |
-|-------|------|-------------|
-| `indicadores.ventas` | número (decimal) | Suma de `precio` de `estrella.hechos_ventas` |
-| `indicadores.flete` | número (decimal) | Suma de `flete` de `estrella.hechos_ventas` |
-| `indicadores.pedidos` | entero | Cantidad de `id_pedido` distintos en `hechos_ventas` |
-| `indicadores.ticket_promedio` | número (decimal) | `ventas / pedidos` |
-| `indicadores.clientes` | entero | Cantidad de `id_cliente_unico` distintos |
-| `indicadores.calificacion_promedio` | número (decimal) | Promedio de `calificacion` en `dim_pedido` |
-| `indicadores.porcentaje_entrega_tardia` | número (decimal) | Porcentaje de pedidos con `entrega_tardia = true` |
-| `ventas_por_mes` | array de objetos | `mes` (string), `ventas` (decimal), `pedidos` (entero) |
-| `categorias` | array de objetos | `categoria` (string), `ventas` (decimal), `porcentaje_acumulado` (decimal) — top 10 |
-| `estados` | array de objetos | `estado` (string), `clientes` (entero), `ventas` (decimal) — top 10 |
-| `pagos` | array de objetos | `tipo` (string), `porcentaje_pedidos` (decimal) |
-| `entrega_por_mes` | array de objetos | `mes` (string), `dias_promedio` (decimal), `porcentaje_tardio` (decimal) |
-| `satisfaccion.distribucion` | array de objetos | `calificacion` (entero 1-5), `cantidad` (entero) |
-| `satisfaccion.promedio_a_tiempo` | número (decimal) | Promedio de calificación en entregas a tiempo |
-| `satisfaccion.promedio_tardio` | número (decimal) | Promedio de calificación en entregas tardías |
-| `vendedores` | array de objetos | `id_vendedor` (string), `ciudad` (string), `estado` (string), `ventas` (decimal), `pedidos` (entero) — top 10 |
+## 4. Tablas y columnas del esquema estrella usadas por cada pregunta
 
----
+| Pregunta | Tablas usadas | Columnas clave |
+|---|---|---|
+| 1. Ventas y evolución mensual | `hechos_ventas`, `dim_fecha` | `hechos_ventas.precio`, `hechos_ventas.fecha_compra`, `dim_fecha.anio`, `dim_fecha.mes` |
+| 2. Categorías (Pareto) | `hechos_ventas`, `dim_producto` | `hechos_ventas.precio`, `dim_producto.categoria` |
+| 3. Estados de clientes | `hechos_ventas`, `dim_cliente` | `dim_cliente.estado`, `dim_cliente.id_cliente_unico` |
+| 4. Formas de pago | `hechos_ventas`, `dim_pedido` | `dim_pedido.tipo_pago_principal`, `dim_pedido.id_pedido` |
+| 5. Entrega a tiempo | `hechos_ventas`, `dim_pedido` | `dim_pedido.dias_entrega`, `dim_pedido.entrega_tardia`, `dim_pedido.fecha_inconsistente` |
+| 6. Satisfacción y entrega tardía | `hechos_ventas`, `dim_pedido` | `dim_pedido.calificacion`, `dim_pedido.entrega_tardia`, `dim_pedido.dias_entrega` |
+| 7. Vendedores top | `hechos_ventas`, `dim_vendedor` | `hechos_ventas.precio`, `dim_vendedor.id_vendedor`, `dim_vendedor.ciudad`, `dim_vendedor.estado` |
 
-## 4. Tablas y columnas del esquema estrella por pregunta
+Reglas de cálculo obligatorias:
+- **Ventas** = `SUM(hechos_ventas.precio)`. El flete (`hechos_ventas.flete`) se muestra aparte.
+- **Pedidos** = `COUNT(DISTINCT hechos_ventas.id_pedido)`.
+- **Ticket promedio** = ventas / pedidos.
+- **Clientes** = `COUNT(DISTINCT dim_cliente.id_cliente_unico)`.
+- Preguntas 4, 5 y 6 se calculan **por pedido**: primero se obtienen los `id_pedido` distintos de `hechos_ventas` (con filtros) y luego se une con `dim_pedido`. Nunca se cuenta un pedido dos veces.
+- Entrega tardía y días de entrega solo sobre pedidos que tienen `dias_entrega` (no nulo).
 
-| Pregunta | Tabla(s) usada(s) | Columnas clave |
-|----------|-------------------|----------------|
-| 1. Ventas y evolución mensual | `estrella.hechos_ventas` + `estrella.dim_fecha` | `precio`, `fecha_compra` (join con `dim_fecha.fecha`) |
-| 2. Categorías (Pareto) | `estrella.hechos_ventas` + `estrella.dim_producto` | `precio`, `id_producto` (join con `dim_producto.id_producto`, columna `categoria`) |
-| 3. Estados de clientes | `estrella.hechos_ventas` + `estrella.dim_cliente` | `id_cliente` (join con `dim_cliente.id_cliente`, columna `estado`) |
-| 4. Formas de pago | `estrella.hechos_ventas` + `estrella.dim_pedido` | `id_pedido` (join con `dim_pedido.id_pedido`, columna `tipo_pago_principal`) — por pedido, no por producto |
-| 5. Entregas a tiempo | `estrella.hechos_ventas` + `estrella.dim_pedido` | `id_pedido` (join con `dim_pedido.id_pedido`, columnas `entrega_tardia`, `dias_entrega`) — solo pedidos con `dias_entrega` |
-| 6. Satisfacción | `estrella.hechos_ventas` + `estrella.dim_pedido` | `id_pedido` (join con `dim_pedido.id_pedido`, columnas `calificacion`, `entrega_tardia`) |
-| 7. Vendedores top | `estrella.hechos_ventas` + `estrella.dim_vendedor` | `precio`, `id_vendedor` (join con `dim_vendedor.id_vendedor`, columnas `ciudad`, `estado`) |
+## 5. Filtros
 
-**Regla de joins por pedido (preguntas 4, 5, 6):** Primero se obtienen los `id_pedido` distintos de `hechos_ventas` (aplicando filtros de año y estado), luego se une con `dim_pedido` para calcular formas de pago, entrega tardía y satisfacción. Nunca se cuenta un pedido dos veces.
+- `anio`: Todos, 2016, 2017, 2018.
+- `estado`: Todos y cada estado de Brasil con clientes.
+- Todos los indicadores y gráficos responden a los filtros aplicados.
 
----
-
-## 5. Funcionamiento local y en Vercel
+## 6. Ejecución en local y en Vercel
 
 ### En local
-1. El usuario ejecuta `uv run python tablero/iniciar_local.py`.
-2. `iniciar_local.py` carga `.env` con `python-dotenv`, importa `create_app` desde `tablero.app` y ejecuta la app en `http://localhost:5000`.
-3. Cada petición abre una conexión a Supabase con `sslmode=require` y la cierra al terminar.
+`tablero/iniciar_local.py` importa `create_app` desde `tablero.app`, crea la aplicación y ejecuta `app.run()` en `http://localhost:5000`. Se inicia con `uv run`. Carga `DATABASE_URL` de `.env` con python-dotenv.
 
 ### En Vercel
-1. `tablero/api/index.py` importa `create_app` desde `tablero.app`.
-2. Expone la variable `app = create_app()` para que Vercel sirva la aplicación como función serverless.
-3. `tablero/vercel.json` configura las rutas y el entorno de serverless.
-4. Las librerías en `tablero/requirements.txt` son solo: `flask`, `psycopg2-binary`, `python-dotenv`.
+`tablero/api/index.py` importa `create_app` desde `tablero.app` y expone la variable `app` como el objeto WSGI que Vercel consume como función serverless. `vercel.json` configura la ruta del punto de entrada.
 
----
+## 7. Reglas de seguridad y conexión
 
-## 6. Reglas de seguridad y conexión
+- Solo consultas de lectura (`SELECT`) con parámetros. Nunca se arma SQL pegando texto del usuario.
+- Una conexión por petición, con `sslmode=require`, que se cierra al terminar. Sin sentencias preparadas.
+- La cadena de conexión está en `.env` (`DATABASE_URL`) y se lee con python-dotenv. Nunca se imprime ni se almacena en código ni reportes.
+- Las librerías se instalan con `uv add`. Nunca `pip`.
 
-- Todas las consultas son `SELECT` con parámetros (psycopg2 `%s`). Nunca se arma SQL concatenando texto del usuario.
-- Una conexión por petición, con `sslmode=require`, que se cierra al terminar.
-- Sin sentencias preparadas.
-- Nunca se muestra la cadena `DATABASE_URL` ni la contraseña en código, reportes ni chat.
+## 8. Siguiente subagente
+
+Tras esta entrega de arquitectura, le sigue el **subagente Backend**, que programa `tablero/app/models/`, `tablero/app/controllers/`, `tablero/app/__init__.py`, `tablero/api/index.py`, `tablero/iniciar_local.py` y `tablero/requirements.txt` según este contrato, y prueba cada ruta.

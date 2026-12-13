@@ -9,153 +9,62 @@
 </head>
 <body>
 
-<header class="app-header">
-  <div class="header-title">
-    <h1>Tablero Olist &middot; Marketplace</h1>
-    <p class="header-subtitle">Ventas, entregas y satisfacción &middot; 2016 a 2018</p>
-  </div>
-  <div class="header-source">
-    Modelo estrella en Supabase
+<header class="encabezado">
+  <div class="encabezado-contenido">
+    <div class="encabezado-titulos">
+      <h1 class="titulo">Tablero Olist · Marketplace</h1>
+      <p class="subtitulo">Ventas, entregas y satisfacción · 2016 a 2018</p>
+    </div>
+    <div class="encabezado-fuente">
+      Modelo estrella en Supabase
+    </div>
   </div>
 </header>
 
-<div class="container">
+<main class="contenedor">
 
   <!-- Aviso de error -->
-  <div id="alerta-error" class="alerta alerta-error" style="display:none;">
-    Error al cargar los datos. Intente nuevamente m&aacute;s tarde.
+  <div id="aviso-error" class="aviso-error" style="display:none;">
+    No se pudieron cargar los datos. Intente de nuevo más tarde.
   </div>
 
-  <!-- Barra de filtros -->
-  <div class="filtros">
-    <label class="filtro-label">Año</label>
-    <select id="filtro-anio" class="filtro-select">
-      <option value="">Todos</option>
-    </select>
-
-    <label class="filtro-label">Estado del cliente</label>
-    <select id="filtro-estado" class="filtro-select">
-      <option value="">Todos</option>
-    </select>
-
-    <button id="btn-limpiar" class="btn btn-secundo">Limpiar filtros</button>
+  <!-- Cargando -->
+  <div id="cargando" class="cargando">
+    Cargando datos...
   </div>
 
-  <!-- Indicadores -->
-  <div class="indicadores">
-    <div class="tarjeta indicador">
-      <div class="indicador-valor" id="val-ventas">0</div>
-      <div class="indicador-etiqueta">Ventas</div>
-    </div>
-    <div class="tarjeta indicador">
-      <div class="indicador-valor" id="val-flete">0</div>
-      <div class="indicador-etiqueta">Flete</div>
-    </div>
-    <div class="tarjeta indicador">
-      <div class="indicador-valor" id="val-pedidos">0</div>
-      <div class="indicador-etiqueta">Pedidos</div>
-    </div>
-    <div class="tarjeta indicador">
-      <div class="indicador-valor" id="val-ticket">0</div>
-      <div class="indicador-etiqueta">Ticket promedio</div>
-    </div>
-    <div class="tarjeta indicador">
-      <div class="indicador-valor" id="val-clientes">0</div>
-      <div class="indicador-etiqueta">Clientes</div>
-    </div>
-    <div class="tarjeta indicador">
-      <div class="indicador-valor" id="val-calificacion">0</div>
-      <div class="indicador-etiqueta">Calificaci&oacute;n promedio</div>
-    </div>
-    <div class="tarjeta indicador">
-      <div class="indicador-valor" id="val-tardia">0 %</div>
-      <div class="indicador-etiqueta">Entregas tard&iacute;as</div>
-    </div>
-  </div>
+  <!-- Contenido principal (oculto hasta cargar) -->
+  <div id="contenido" class="contenido" style="display:none;">
 
-  <!-- Pregunta 1: ancho completo -->
-  <section class="tarjeta pregunta">
-    <h2 class="pregunta-titulo">1. ¿Cu&&nto vendemos y c&oacute;mo evolucionan las ventas mes a mes?</h2>
-    <div class="grafico-contenedor">
-      <canvas id="grafico-ventas-mes"></canvas>
-    </div>
-    <p class="frase-lectura" id="frase-p1"></p>
-  </section>
-
-  <!-- Preguntas 2-7: rejilla de dos columnas -->
-  <div class="grid-preguntas">
-
-    <section class="tarjeta pregunta">
-      <h2 class="pregunta-titulo">2. ¿Qu&eacute; categor&iacute;as concentran las ventas? (Pareto)</h2>
-      <div class="grafico-contenedor">
-        <canvas id="grafico-categorias"></canvas>
+    <!-- Filtros -->
+    <section class="filtros">
+      <div class="filtro-grupo">
+        <label for="filtro-anio">Año</label>
+        <select id="filtro-anio"></select>
       </div>
-      <p class="frase-lectura" id="frase-p2"></p>
+      <div class="filtro-grupo">
+        <label for="filtro-estado">Estado del cliente</label>
+        <select id="filtro-estado"></select>
+      </div>
+      <button id="btn-limpiar" class="btn-limpiar">Limpiar filtros</button>
     </section>
 
-    <section class="tarjeta pregunta">
-      <h2 class="pregunta-titulo">3. ¿En qu&eacute; estados de Brasil est&aacute;n nuestros clientes?</h2>
-      <div class="grafico-contenedor">
-        <canvas id="grafico-estados"></canvas>
-      </div>
-      <p class="frase-lectura" id="frase-p3"></p>
+    <!-- Indicadores -->
+    <section class="indicadores" id="indicadores">
     </section>
 
-    <section class="tarjeta pregunta">
-      <h2 class="pregunta-titulo">4. ¿C&oacute;mo pagan los clientes?</h2>
-      <div class="grafico-contenedor">
-        <canvas id="grafico-pagos"></canvas>
-      </div>
-      <p class="frase-lectura" id="frase-p4"></p>
-    </section>
-
-    <section class="tarjeta pregunta">
-      <h2 class="pregunta-titulo">5. ¿Entregamos a tiempo?</h2>
-      <div class="grafico-contenedor">
-        <canvas id="grafico-entrega"></canvas>
-      </div>
-      <p class="frase-lectura" id="frase-p5"></p>
-    </section>
-
-    <section class="tarjeta pregunta">
-      <h2 class="pregunta-titulo">6. ¿Qu&eacute; tan satisfechos quedan los clientes y cu&nto pesa una entrega tard&iacute;a?</h2>
-      <div class="grafico-contenedor">
-        <canvas id="grafico-satisfaccion"></canvas>
-      </div>
-      <div class="satisfaccion-resumen" id="satisfaccion-resumen"></div>
-      <p class="frase-lectura" id="frase-p6"></p>
-    </section>
-
-    <section class="tarjeta pregunta tabla-vendedores">
-      <h2 class="pregunta-titulo">7. ¿Qui&eacute;nes son los vendedores que m&aacute;s venden?</h2>
-      <div class="grafico-contenedor tabla-contenedor">
-        <table id="tabla-vendedores">
-          <thead>
-            <tr>
-              <th>Posici&oacute;n</th>
-              <th>Vendedor</th>
-              <th>Ciudad</th>
-              <th>Estado</th>
-              <th>Ventas</th>
-              <th>Pedidos</th>
-            </tr>
-          </thead>
-          <tbody id="tbody-vendedores"></tbody>
-        </table>
-      </div>
-      <p class="frase-lectura" id="frase-p7"></p>
+    <!-- Preguntas de negocio -->
+    <section class="preguntas" id="preguntas">
     </section>
 
   </div>
 
-</div>
+</main>
 
-<footer class="app-footer">
-  Universidad Fundepos &middot; T&eacute;cnico en IA Empresarial &middot; M&oacute;dulo 4
-  <span id="footer-fecha"></span>
+<footer class="pie">
+  Universidad Fundepos · Técnico en IA Empresarial · Módulo 4 &nbsp;|&nbsp;
+  Fecha de consulta: <span id="fecha-consulta"></span>
 </footer>
-
-<div id="cargando" class="cargando">Cargando datos&hellip;</div>
 
 <script src="{{ url_for('static', filename='js/graficos.js') }}"></script>
 </body>

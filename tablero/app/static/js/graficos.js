@@ -1,393 +1,763 @@
-const API_BASE = "";
-let graficos = {};
+/* Tablero Olist - Frontend (graficos.js) */
 
-const COLOR_PRINCIPAL = "#22304C";
-const COLOR_DESTACAR = "#B4552F";
-const COLOR_POSITIVO = "#2E7D5B";
-const COLOR_SECUNDARIO = "#5C6B85";
+/* ---------- Utilidades de formato ---------- */
 
-const COLORS = [
-  "#22304C", "#B4552F", "#2E7D5B", "#5C6B85",
-  "#4A5B70", "#8A6D3B", "#6B4FA1", "#D97B29",
-  "#2E7D5B", "#5C6B85"
-];
-
-function formatearNumero(valor, decimales = 0) {
-  const partes = valor.toFixed(decimales).split(".");
-  const entero = partes[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  const decimal = decimales > 0 ? "," + partes[1] : "";
-  return entero + decimal;
+function formatoNumero(num, decimales = 2) {
+  if (num === null || num === undefined) {
+    num = 0;
+  }
+  return num.toLocaleString("es-CO", {
+    minimumFractionDigits: decimales,
+    maximumFractionDigits: decimales,
+  });
 }
 
-function formatearMoneda(valor) {
-  return "R$ " + formatearNumero(valor, 2);
+function formatoMoneda(num) {
+  if (num === null || num === undefined) {
+    num = 0;
+  }
+  return "R$ " + formatoNumero(num, 2);
 }
 
-function formatearEntero(valor) {
-  return formatearNumero(valor, 0);
+function formatoPorcentaje(num) {
+  if (num === null || num === undefined) {
+    num = 0;
+  }
+  return formatoNumero(num, 2) + " %";
 }
 
-function mapearTipoPago(tipo) {
-  const mapa = {
-    credit_card: "Tarjeta de cr&eacute;dito",
+function traducirTipoPago(tipo) {
+  const map = {
+    credit_card: "Tarjeta de cr\u00e9dito",
     boleto: "Boleto bancario",
     voucher: "Bono",
-    debit_card: "Tarjeta d&eacute;bito"
+    debit_card: "Tarjeta d\u00e9bito",
+    not_specified: "No especificado",
   };
-  return mapa[tipo] || tipo;
+  return map[tipo] || tipo;
 }
 
-function mostrarCargando(mostrar) {
-  const el = document.getElementById("cargando");
-  if (el) el.style.display = mostrar ? "flex" : "none";
+/* ---------- Estado de la p\u00e1gina ---------- */
+
+let datosActuales = null;
+let graficos = {};
+
+const contenedorCargando = document.getElementById("cargando");
+const contenidoPrincipal = document.getElementById("contenido");
+const avisoError = document.getElementById("aviso-error");
+const fechaConsulta = document.getElementById("fecha-consulta");
+
+/* ---------- Filtros ---------- */
+
+const filtroAnio = document.getElementById("filtro-anio");
+const filtroEstado = document.getElementById("filtro-estado");
+const btnLimpiar = document.getElementById("btn-limpiar");
+
+function poblarFiltros(filtros) {
+  filtroAnio.innerHTML = '<option value="">Todos</option>';
+  (filtros.anios || []).forEach((a) => {
+    const o = document.createElement("option");
+    o.value = a;
+    o.textContent = a;
+    filtroAnio.appendChild(o);
+  });
+
+  filtroEstado.innerHTML = '<option value="">Todos</option>';
+  (filtros.estados || []).forEach((e) => {
+    const o = document.createElement("option");
+    o.value = e;
+    o.textContent = e;
+    filtroEstado.appendChild(o);
+  });
 }
 
-function mostrarError(mostrar) {
-  const el = document.getElementById("alerta-error");
-  if (el) el.style.display = mostrar ? "block" : "none";
+function obtenerParametrosFiltro() {
+  const anio = filtroAnio.value ? parseInt(filtroAnio.value, 10) : null;
+  const estado = filtroEstado.value || null;
+  return { anio, estado };
 }
 
-async function cargarFiltros() {
-  try {
-    const resp = await fetch("/api/filtros");
-    if (!resp.ok) throw new Error("Error al obtener filtros");
-    const datos = await resp.json();
+/* ---------- Indicadores ---------- */
 
-    const selAnio = document.getElementById("filtro-anio");
-    const selEstado = document.getElementById("filtro-estado");
+function renderIndicadores(ind) {
+  const cont = document.getElementById("indicadores");
+  cont.innerHTML = "";
 
-    selAnio.innerHTML = '<option value="">Todos</option>';
-    (datos.años || []).forEach(a => {
-      const opt = document.createElement("option");
-      opt.value = a;
-      opt.textContent = a;
-      selAnio.appendChild(opt);
-    });
+  const tarjetas = [
+    {
+      clave: "ventas",
+      etiqueta: "Ventas",
+      valor: formatoMoneda(ind.ventas),
+    },
+    {
+      clave: "pedidos",
+      etiqueta: "Pedidos",
+      valor: formatoNumero(ind.pedidos, 0),
+    },
+    {
+      clave: "ticket",
+      etiqueta: "Ticket promedio",
+      valor: formatoMoneda(ind.ticket_promedio),
+    },
+    {
+      clave: "clientes",
+      etiqueta: "Clientes",
+      valor: formatoNumero(ind.clientes, 0),
+    },
+    {
+      clave: "calificacion",
+      etiqueta: "Calificaci\u00f3n promedio",
+      valor: formatoNumero(ind.calificacion_promedio, 2),
+    },
+    {
+      clave: "entrega",
+      etiqueta: "Entregas tard\u00edas",
+      valor: formatoPorcentaje(ind.porcentaje_entrega_tardia),
+    },
+  ];
 
-    selEstado.innerHTML = '<option value="">Todos</option>';
-    (datos.estados || []).forEach(e => {
-      const opt = document.createElement("option");
-      opt.value = e;
-      opt.textContent = e;
-      selEstado.appendChild(opt);
-    });
-  } catch (e) {
-    console.error("Error cargando filtros:", e);
+  tarjetas.forEach((t) => {
+    const el = document.createElement("div");
+    el.className = "tarjeta-indicador";
+    el.innerHTML = `
+      <div class="etiqueta-indicador">${t.etiqueta}</div>
+      <div class="valor-indicador">${t.valor}</div>
+    `;
+    cont.appendChild(el);
+  });
+}
+
+/* ---------- Pregunta 1: Ventas por mes (l\u00ednea) ---------- */
+
+function renderPregunta1(datos) {
+  const cont = document.createElement("div");
+  cont.className = "pregunta";
+  cont.innerHTML = `
+    <h2 class="titulo-pregunta">1. \u00bfCu\u00e1nto vendemos y c\u00f3mo evolucionan las ventas mes a mes?</h2>
+    <div class="grafico-contenedor"><canvas id="grafico-ventas-mes"></canvas></div>
+    <p class="frase-lectura" id="frase-p1"></p>
+  `;
+  document.getElementById("preguntas").appendChild(cont);
+
+  const lista = datos.ventas_por_mes || [];
+  const etiquetas = lista.map((d) => d.mes);
+  const valores = lista.map((d) => d.ventas);
+
+  // Frase de lectura
+  let frase = "";
+  if (lista.length > 0) {
+    const maxIdx = valores.indexOf(Math.max(...valores));
+    const maxMes = etiquetas[maxIdx];
+    const maxVal = valores[maxIdx];
+    frase =
+      "El mes con mayor ventas fue " +
+      maxMes +
+      " con " +
+      formatoMoneda(maxVal) +
+      ".";
   }
-}
+  document.getElementById("frase-p1").textContent = frase;
 
-async function cargarDatos() {
-  mostrarCargando(true);
-  mostrarError(false);
-
-  const selAnio = document.getElementById("filtro-anio");
-  const selEstado = document.getElementById("filtro-estado");
-  const params = new URLSearchParams();
-  if (selAnio.value) params.append("anio", selAnio.value);
-  if (selEstado.value) params.append("estado", selEstado.value);
-
-  try {
-    const resp = await fetch("/api/datos?" + params.toString());
-    if (!resp.ok) throw new Error("Error del servidor");
-    const datos = await resp.json();
-
-    if (datos.error) {
-      mostrarError(true);
-      mostrarCargando(false);
-      return;
-    }
-
-    renderizarIndicadores(datos.indicadores);
-    renderizarPregunta1(datos.ventas_por_mes);
-    renderizarPregunta2(datos.categorias);
-    renderizarPregunta3(datos.estados);
-    renderizarPregunta4(datos.pagos);
-    renderizarPregunta5(datos.entrega_por_mes);
-    renderizarPregunta6(datos.satisfaccion);
-    renderizarPregunta7(datos.vendedores);
-
-    actualizarFecha();
-  } catch (e) {
-    console.error("Error cargando datos:", e);
-    mostrarError(true);
-  } finally {
-    mostrarCargando(false);
-  }
-}
-
-function renderizarIndicadores(ind) {
-  document.getElementById("val-ventas").textContent = formatearMoneda(ind.ventas);
-  document.getElementById("val-flete").textContent = formatearMoneda(ind.flete);
-  document.getElementById("val-pedidos").textContent = formatearEntero(ind.pedidos);
-  document.getElementById("val-ticket").textContent = formatearMoneda(ind.ticket_promedio);
-  document.getElementById("val-clientes").textContent = formatearEntero(ind.clientes);
-  document.getElementById("val-calificacion").textContent = ind.calificacion_promedio.toFixed(2).replace(".", ",");
-  document.getElementById("val-tardia").textContent = ind.porcentaje_entrega_tardia.toFixed(2).replace(".", ",") + " %";
-}
-
-function actualizarFecha() {
-  const ahora = new Date();
-  const opciones = { day: "2-digit", month: "2-digit", year: "numeric" };
-  document.getElementById("footer-fecha").textContent = ahora.toLocaleDateString("es-CO", opciones);
-}
-
-function destruirGrafico(id) {
-  if (graficos[id]) {
-    graficos[id].destroy();
-    graficos[id] = null;
-  }
-}
-
-function renderizarPregunta1(ventasPorMes) {
-  destruirGrafico("p1");
   const ctx = document.getElementById("grafico-ventas-mes").getContext("2d");
-  graficos.p1 = new Chart(ctx, {
+  graficos["grafico-ventas-mes"] = new Chart(ctx, {
     type: "line",
     data: {
-      labels: ventasPorMes.map(v => v.mes),
-      datasets: [{
-        label: "Ventas (R$)",
-        data: ventasPorMes.map(v => v.ventas),
-        borderColor: COLOR_PRINCIPAL,
-        backgroundColor: "rgba(34, 48, 76, 0.1)",
-        fill: true,
-        tension: 0.3,
-        pointRadius: 3
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
-      scales: {
-        y: { beginAtZero: true, ticks: { callback: v => "R$ " + formatearNumero(v, 0) } }
-      }
-    }
-  });
-
-  if (ventasPorMes.length > 0) {
-    const mejor = ventasPorMes.reduce((a, b) => a.ventas > b.ventas ? a : b);
-    document.getElementById("frase-p1").textContent =
-      "El mes " + mejor.mes + " registr&oacute; las mayores ventas con R$ " + formatearNumero(mejor.ventas, 0) + ".";
-  }
-}
-
-function renderizarPregunta2(categorias) {
-  destruirGrafico("p2");
-  const ctx = document.getElementById("grafico-categorias").getContext("2d");
-
-  const total = categorias.reduce((s, c) => s + c.ventas, 0);
-  const labels = categorias.map(c => c.categoria);
-  const datos = categorias.map(c => c.ventas);
-  const acumulado = categorias.map(c => c.porcentaje_acumulado);
-
-  graficos.p2 = new Chart(ctx, {
-    type: "bar",
-    data: {
-      labels: labels,
-      datasets: [{
-        label: "Ventas (R$)",
-        data: datos,
-        backgroundColor: COLOR_PRINCIPAL
-      }]
-    },
-    options: {
-      indexAxis: "y",
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
-      scales: {
-        x: { beginAtZero: true, ticks: { callback: v => "R$ " + formatearNumero(v, 0) } }
-      }
-    }
-  });
-
-  if (categorias.length > 0) {
-    const top = categorias[0];
-    document.getElementById("frase-p2").textContent =
-      top.categoria + " concentra el " + top.porcentaje_acumulado.toFixed(2).replace(".", ",") + "% de las ventas.";
-  }
-}
-
-function renderizarPregunta3(estados) {
-  destruirGrafico("p3");
-  const ctx = document.getElementById("grafico-estados").getContext("2d");
-  graficos.p3 = new Chart(ctx, {
-    type: "bar",
-    data: {
-      labels: estados.map(e => e.estado),
-      datasets: [{
-        label: "Ventas (R$)",
-        data: estados.map(e => e.ventas),
-        backgroundColor: COLOR_PRINCIPAL
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
-      scales: {
-        y: { beginAtZero: true, ticks: { callback: v => "R$ " + formatearNumero(v, 0) } }
-      }
-    }
-  });
-
-  if (estados.length > 0) {
-    const total = estados.reduce((s, e) => s + e.ventas, 0);
-    const pct = (estados[0].ventas / total * 100).toFixed(2).replace(".", ",");
-    document.getElementById("frase-p3").textContent =
-      estados[0].estado + " concentra el " + pct + "% de las ventas.";
-  }
-}
-
-function renderizarPregunta4(pagos) {
-  destruirGrafico("p4");
-  const ctx = document.getElementById("grafico-pagos").getContext("2d");
-
-  const total = pagos.reduce((s, p) => s + p.porcentaje_pedidos, 0);
-  const labels = pagos.map(p => mapearTipoPago(p.tipo));
-  const datos = pagos.map(p => p.porcentaje_pedidos);
-
-  graficos.p4 = new Chart(ctx, {
-    type: "doughnut",
-    data: {
-      labels: labels,
-      datasets: [{
-        data: datos,
-        backgroundColor: COLORS.slice(0, pagos.length),
-        borderColor: "#FFFFFF",
-        borderWidth: 2
-      }]
+      labels: etiquetas,
+      datasets: [
+        {
+          label: "Ventas",
+          data: valores,
+          borderColor: "#22304C",
+          backgroundColor: "rgba(34, 48, 76, 0.1)",
+          fill: true,
+          tension: 0.3,
+          pointRadius: 3,
+          pointHoverRadius: 5,
+        },
+      ],
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
-        legend: { position: "right", labels: { color: varColorSecundario() } },
-        tooltip: { callbacks: { label: ctx => ctx.label + ": " + ctx.parsed + "%" } }
-      }
-    }
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => "R$ " + formatoNumero(ctx.parsed.y, 2),
+          },
+        },
+      },
+      scales: {
+        y: {
+          beginAtZero: true,
+          ticks: {
+            callback: (v) => "R$ " + formatoNumero(v, 0),
+          },
+          title: { display: true, text: "Ventas", color: "#5C6B85", font: { size: 12 } },
+        },
+        x: {
+          title: { display: true, text: "Mes", color: "#5C6B85", font: { size: 12 } },
+        },
+      },
+    },
   });
+}
 
-  const tarjeta = pagos.find(p => /tarjeta/i.test(p.tipo));
-  if (tarjeta) {
-    document.getElementById("frase-p4").textContent =
-      "El " + tarjeta.porcentaje_pedidos.toFixed(2).replace(".", ",") + "% de los pedidos se pagan con tarjeta de cr&eacute;dito.";
+/* ---------- Pregunta 2: Categor\u00edas (Pareto) ---------- */
+
+function renderPregunta2(datos) {
+  const cont = document.createElement("div");
+  cont.className = "pregunta";
+  cont.innerHTML = `
+    <h2 class="titulo-pregunta">2. \u00bfQu\u00e9 categor\u00edas concentran las ventas? (Pareto)</h2>
+    <div class="grafico-contenedor"><canvas id="grafico-categorias"></canvas></div>
+    <p class="frase-lectura" id="frase-p2"></p>
+  `;
+  document.getElementById("preguntas").appendChild(cont);
+
+  const lista = datos.categorias || [];
+  const etiquetas = lista.map((d) => d.categoria);
+  const valores = lista.map((d) => d.ventas);
+  const acumulado = lista.map((d) => d.porcentaje_acumulado);
+
+  // Frase de lectura
+  let frase = "";
+  if (lista.length > 0) {
+    frase =
+      lista[0].categoria +
+      " concentra el " +
+      formatoNumero(lista[0].ventas / (datos.indicadores.ventas || 1) * 100, 2) +
+      " % de las ventas.";
   }
+  document.getElementById("frase-p2").textContent = frase;
+
+  const ctx = document.getElementById("grafico-categorias").getContext("2d");
+  graficos["grafico-categorias"] = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: etiquetas,
+      datasets: [
+        {
+          label: "Ventas",
+          data: valores,
+          backgroundColor: "#22304C",
+          borderRadius: 4,
+        },
+        {
+          label: "Porcentaje acumulado",
+          data: acumulado,
+          type: "line",
+          yAxisID: "y1",
+          borderColor: "#B4552F",
+          backgroundColor: "#B4552F",
+          fill: false,
+          tension: 0.3,
+          pointRadius: 3,
+          pointHoverRadius: 5,
+        },
+      ],
+    },
+    options: {
+      indexAxis: "y",
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        title: {
+          display: true,
+          text: "Ventas por categor\u00eda y porcentaje acumulado",
+          color: "#22304C",
+          font: { size: 14, weight: "600" },
+          padding: { top: 12, bottom: 12 },
+        },
+        legend: { position: "bottom", labels: { color: "#5C6B85", font: { size: 12 } } },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => {
+              if (ctx.dataset.type === "line") {
+                return "Acumulado: " + formatoNumero(ctx.parsed.y, 2) + " %";
+              }
+              return "Ventas: R$ " + formatoNumero(ctx.parsed.y, 2);
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          stacked: false,
+          title: { display: true, text: "Ventas", color: "#5C6B85", font: { size: 12 } },
+          ticks: { callback: (v) => "R$ " + formatoNumero(v, 0) },
+        },
+        y: {
+          title: { display: true, text: "Categor\u00eda", color: "#5C6B85", font: { size: 12 } },
+        },
+        y1: {
+          position: "right",
+          min: 0,
+          max: 100,
+          title: { display: true, text: "Porcentaje acumulado (%)", color: "#B4552F", font: { size: 12 } },
+          ticks: { callback: (v) => v + " %", color: "#B4552F" },
+          grid: { drawOnChartArea: false },
+        },
+      },
+    },
+  });
 }
 
-function varColorSecundario() {
-  return COLOR_SECUNDARIO;
+/* ---------- Pregunta 3: Estados (barras) ---------- */
+
+function renderPregunta3(datos) {
+  const cont = document.createElement("div");
+  cont.className = "pregunta";
+  cont.innerHTML = `
+    <h2 class="titulo-pregunta">3. \u00bfEn qu\u00e9 estados de Brasil est\u00e1n nuestros clientes?</h2>
+    <div class="grafico-contenedor"><canvas id="grafico-estados"></canvas></div>
+    <p class="frase-lectura" id="frase-p3"></p>
+  `;
+  document.getElementById("preguntas").appendChild(cont);
+
+  const lista = datos.estados || [];
+  const etiquetas = lista.map((d) => d.estado);
+  const valores = lista.map((d) => d.clientes);
+  const totalClientes = datos.indicadores.clientes || 1;
+
+  // Frase de lectura
+  let frase = "";
+  if (lista.length > 0) {
+    const pct = (valores[0] / totalClientes) * 100;
+    frase =
+      etiquetas[0] +
+      " concentra el " +
+      formatoNumero(pct, 2) +
+      " % de los clientes.";
+  }
+  document.getElementById("frase-p3").textContent = frase;
+
+  const ctx = document.getElementById("grafico-estados").getContext("2d");
+  graficos["grafico-estados"] = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: etiquetas,
+      datasets: [
+        {
+          label: "Clientes",
+          data: valores,
+          backgroundColor: "#22304C",
+          borderRadius: 4,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => ctx.parsed.y + " clientes",
+          },
+        },
+      },
+      scales: {
+        y: {
+          beginAtZero: true,
+          title: { display: true, text: "Clientes", color: "#5C6B85", font: { size: 12 } },
+          ticks: { callback: (v) => formatoNumero(v, 0) },
+        },
+        x: {
+          title: { display: true, text: "Estado", color: "#5C6B85", font: { size: 12 } },
+        },
+      },
+    },
+  });
 }
 
-function renderizarPregunta5(entregaPorMes) {
-  destruirGrafico("p5");
+/* ---------- Pregunta 4: Formas de pago (anillo) ---------- */
+
+function renderPregunta4(datos) {
+  const cont = document.createElement("div");
+  cont.className = "pregunta";
+  cont.innerHTML = `
+    <h2 class="titulo-pregunta">4. \u00bfC\u00f3mo pagan los clientes?</h2>
+    <div class="grafico-contenedor"><canvas id="grafico-pagos"></canvas></div>
+    <p class="frase-lectura" id="frase-p4"></p>
+  `;
+  document.getElementById("preguntas").appendChild(cont);
+
+  const lista = datos.pagos || [];
+  const etiquetas = lista.map((d) => traducirTipoPago(d.tipo));
+  const valores = lista.map((d) => d.porcentaje_pedidos);
+
+  // Frase de lectura
+  let frase = "";
+  if (lista.length > 0) {
+    const tarjeta = lista.find((d) => d.tipo === "credit_card");
+    if (tarjeta) {
+      frase =
+        "El " +
+        formatoNumero(tarjeta.porcentaje_pedidos, 2) +
+        " % de los pedidos se pagan con Tarjeta de cr\u00e9dito.";
+    } else {
+      frase =
+        etiquetas[0] +
+        " es el m\u00e9todo de pago con " +
+        formatoNumero(valores[0], 2) +
+        " % de los pedidos.";
+    }
+  }
+  document.getElementById("frase-p4").textContent = frase;
+
+  const ctx = document.getElementById("grafico-pagos").getContext("2d");
+  graficos["grafico-pagos"] = new Chart(ctx, {
+    type: "doughnut",
+    data: {
+      labels: etiquetas,
+      datasets: [
+        {
+          data: valores,
+          backgroundColor: ["#22304C", "#B4552F", "#2E7D5B", "#5C6B85"],
+          borderWidth: 0,
+          hoverOffset: 20,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: "70%",
+      plugins: {
+        legend: { position: "bottom", labels: { color: "#5C6B85", font: { size: 12 } } },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => ctx.label + ": " + formatoNumero(ctx.parsed, 2) + " %",
+          },
+        },
+      },
+    },
+  });
+}
+
+/* ---------- Pregunta 5: Entrega por mes (barras + l\u00ednea) ---------- */
+
+function renderPregunta5(datos) {
+  const cont = document.createElement("div");
+  cont.className = "pregunta";
+  cont.innerHTML = `
+    <h2 class="titulo-pregunta">5. \u00bfEntregamos a tiempo?</h2>
+    <div class="grafico-contenedor"><canvas id="grafico-entrega"></canvas></div>
+    <p class="frase-lectura" id="frase-p5"></p>
+  `;
+  document.getElementById("preguntas").appendChild(cont);
+
+  const lista = datos.entrega_por_mes || [];
+  const etiquetas = lista.map((d) => d.mes);
+  const diasProm = lista.map((d) => d.dias_promedio);
+  const pctTardio = lista.map((d) => d.porcentaje_tardio);
+
+  // Frase de lectura
+  let frase = "";
+  if (lista.length > 0) {
+    const ultimo = lista[lista.length - 1];
+    frase =
+      "En " +
+      ultimo.mes +
+      " el tiempo promedio de entrega fue de " +
+      formatoNumero(ultimo.dias_promedio, 1) +
+      " d\u00edas con un " +
+      formatoNumero(ultimo.porcentaje_tardio, 2) +
+      " % de entregas tard\u00edas.";
+  }
+  document.getElementById("frase-p5").textContent = frase;
+
   const ctx = document.getElementById("grafico-entrega").getContext("2d");
-
-  graficos.p5 = new Chart(ctx, {
+  graficos["grafico-entrega"] = new Chart(ctx, {
     type: "bar",
     data: {
-      labels: entregaPorMes.map(e => e.mes),
-      datasets: [{
-        label: "Días promedio",
-        data: entregaPorMes.map(e => e.dias_promedio),
-        backgroundColor: COLOR_PRINCIPAL
-      }]
+      labels: etiquetas,
+      datasets: [
+        {
+          label: "D\u00edas promedio",
+          data: diasProm,
+          backgroundColor: "#22304C",
+          borderRadius: 4,
+        },
+        {
+          label: "% entregas tard\u00edas",
+          data: pctTardio,
+          type: "line",
+          yAxisID: "y1",
+          borderColor: "#B4552F",
+          backgroundColor: "#B4552F",
+          fill: false,
+          tension: 0.3,
+          pointRadius: 3,
+          pointHoverRadius: 5,
+        },
+      ],
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
+      plugins: {
+        legend: { position: "bottom", labels: { color: "#5C6B85", font: { size: 12 } } },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => {
+              if (ctx.dataset.type === "line") {
+                return "Tard\u00edas: " + formatoNumero(ctx.parsed.y, 2) + " %";
+              }
+              return "D\u00edas promedio: " + formatoNumero(ctx.parsed.y, 1);
+            },
+          },
+        },
+      },
       scales: {
-        y: { beginAtZero: true, title: { display: true, text: "Días promedio" } }
-      }
-    }
+        y: {
+          beginAtZero: true,
+          title: { display: true, text: "D\u00edas promedio", color: "#5C6B85", font: { size: 12 } },
+        },
+        y1: {
+          position: "right",
+          min: 0,
+          max: 100,
+          title: { display: true, text: "% tard\u00edas", color: "#B4552F", font: { size: 12 } },
+          ticks: { callback: (v) => v + " %", color: "#B4552F" },
+          grid: { drawOnChartArea: false },
+        },
+        x: {
+          title: { display: true, text: "Mes", color: "#5C6B85", font: { size: 12 } },
+        },
+      },
+    },
   });
-
-  if (entregaPorMes.length > 0) {
-    const promedioTardio = entregaPorMes.reduce((s, e) => s + e.porcentaje_tardio, 0) / entregaPorMes.length;
-    document.getElementById("frase-p5").textContent =
-      "En promedio el " + promedioTardio.toFixed(2).replace(".", ",") + "% de las entregas llegan tarde.";
-  }
 }
 
-function renderizarPregunta6(satisfaccion) {
-  destruirGrafico("p6");
+/* ---------- Pregunta 6: Satisfacci\u00f3n (barras distrib. + 2 cifras) ---------- */
+
+function renderPregunta6(datos) {
+  const cont = document.createElement("div");
+  cont.className = "pregunta";
+  cont.innerHTML = `
+    <h2 class="titulo-pregunta">6. \u00bfQu\u00e9 tan satisfechos quedan los clientes y c\u00f3mo pesa una entrega tard\u00eda?</h2>
+    <div class="grafico-contenedor" style="display:flex; gap:20px; align-items:stretch;">
+      <div style="flex:1;"><canvas id="grafico-satisfaccion"></canvas></div>
+      <div class="cifras-satisfaccion" style="display:flex; flex-direction:column; justify-content:center; min-width:200px;">
+        <div class="cifra-sat">
+          <div class="valor-cifra" id="cifra-prom-tiempo">0.00</div>
+          <div class="etiqueta-cifra">Promedio a tiempo</div>
+        </div>
+        <div class="cifra-sat">
+          <div class="valor-cifra" id="cifra-prom-tardio">0.00</div>
+          <div class="etiqueta-cifra">Promedio tard\u00eda</div>
+        </div>
+      </div>
+    </div>
+    <p class="frase-lectura" id="frase-p6"></p>
+  `;
+  document.getElementById("preguntas").appendChild(cont);
+
+  const sat = datos.satisfaccion || {};
+  const distrib = sat.distribucion || {};
+  const etiquetas = ["1", "2", "3", "4", "5"];
+  const valores = etiquetas.map((e) => distrib[e] || 0);
+
+  // Frase de lectura
+  const promTiempo = sat.promedio_a_tiempo || 0;
+  const promTardio = sat.promedio_tardio || 0;
+  const dif = promTiempo - promTardio;
+  const frase =
+    "La calificaci\u00f3n promedio con entrega a tiempo es de " +
+    formatoNumero(promTiempo, 2) +
+    " y con entrega tard\u00eda de " +
+    formatoNumero(promTardio, 2) +
+    " (" +
+    (dif > 0 ? "una diferencia de " + formatoNumero(dif, 2) + " puntos a favor de las entregas a tiempo" : "sin diferencia significativa") +
+    ").";
+  document.getElementById("frase-p6").textContent = frase;
+
+  // Cifras
+  document.getElementById("cifra-prom-tiempo").textContent = formatoNumero(promTiempo, 2);
+  document.getElementById("cifra-prom-tardio").textContent = formatoNumero(promTardio, 2);
+
   const ctx = document.getElementById("grafico-satisfaccion").getContext("2d");
-
-  const labels = satisfaccion.distribucion.map(d => d.calificacion);
-  const datos = satisfaccion.distribucion.map(d => d.cantidad);
-
-  graficos.p6 = new Chart(ctx, {
+  graficos["grafico-satisfaccion"] = new Chart(ctx, {
     type: "bar",
     data: {
-      labels: labels,
-      datasets: [{
-        label: "Cantidad de pedidos",
-        data: datos,
-        backgroundColor: datos.map((d, i) => i === 4 ? COLOR_POSITIVO : COLOR_PRINCIPAL)
-      }]
+      labels: etiquetas,
+      datasets: [
+        {
+          label: "Cantidad de calificaciones",
+          data: valores,
+          backgroundColor: "#22304C",
+          borderRadius: 4,
+        },
+      ],
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => "Calificaci\u00f3n " + ctx.label + ": " + formatoNumero(ctx.parsed.y, 0) + " pedidos",
+          },
+        },
+      },
       scales: {
-        y: { beginAtZero: true, title: { display: true, text: "Pedidos" } }
-      }
-    }
+        y: {
+          beginAtZero: true,
+          title: { display: true, text: "Pedidos", color: "#5C6B85", font: { size: 12 } },
+          ticks: { callback: (v) => formatoNumero(v, 0) },
+        },
+        x: {
+          title: { display: true, text: "Calificaci\u00f3n (1 a 5)", color: "#5C6B85", font: { size: 12 } },
+        },
+      },
+    },
   });
-
-  const resumen = document.getElementById("satisfaccion-resumen");
-  resumen.innerHTML =
-    '<div><div class="valor">' + satisfaccion.promedio_a_tiempo.toFixed(2).replace(".", ",") + '</div><div class="etiqueta">Promedio a tiempo</div></div>' +
-    '<div><div class="valor">' + satisfaccion.promedio_tardio.toFixed(2).replace(".", ",") + '</div><div class="etiqueta">Promedio tard&iacute;o</div></div>';
-
-  document.getElementById("frase-p6").textContent =
-    "Las entregas a tiempo tienen una calificaci&oacute;n promedio de " +
-    satisfaccion.promedio_a_tiempo.toFixed(2).replace(".", ",") +
-    ", frente a " + satisfaccion.promedio_tardio.toFixed(2).replace(".", ",") + " cuando llegan tarde.";
 }
 
-function renderizarPregunta7(vendedores) {
+/* ---------- Pregunta 7: Vendedores (tabla) ---------- */
+
+function renderPregunta7(datos) {
+  const cont = document.createElement("div");
+  cont.className = "pregunta";
+  cont.innerHTML = `
+    <h2 class="titulo-pregunta">7. \u00bfQui\u00e9nes son los vendedores que m\u00e1s venden?</h2>
+    <div class="grafico-contenedor">
+      <table class="tabla-vendedores">
+        <thead>
+          <tr>
+            <th>Posici\u00f3n</th>
+            <th>Vendedor</th>
+            <th>Ciudad</th>
+            <th>Estado</th>
+            <th>Ventas</th>
+            <th>Pedidos</th>
+          </tr>
+        </thead>
+        <tbody id="tbody-vendedores"></tbody>
+      </table>
+    </div>
+    <p class="frase-lectura" id="frase-p7"></p>
+  `;
+  document.getElementById("preguntas").appendChild(cont);
+
+  const lista = datos.vendedores || [];
   const tbody = document.getElementById("tbody-vendedores");
   tbody.innerHTML = "";
 
-  vendedores.forEach((v, i) => {
-    const codigo = (v.id_vendedor || "").substring(0, 8);
-    const fila = document.createElement("tr");
-    fila.innerHTML =
-      '<td>' + (i + 1) + '</td>' +
-      '<td>' + escapeHtml(codigo) + '</td>' +
-      '<td>' + escapeHtml(v.ciudad) + '</td>' +
-      '<td>' + escapeHtml(v.estado) + '</td>' +
-      '<td>' + formatearMoneda(v.ventas) + '</td>' +
-      '<td>' + formatearEntero(v.pedidos) + '</td>';
-    tbody.appendChild(fila);
+  lista.forEach((v, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${i + 1}</td>
+      <td><span class="codigo-vendedor">${(v.id_vendedor || "").substring(0, 8)}</span></td>
+      <td>${v.ciudad || "-"}</td>
+      <td>${v.estado || "-"}</td>
+      <td>${formatoMoneda(v.ventas)}</td>
+      <td>${formatoNumero(v.pedidos, 0)}</td>
+    `;
+    tbody.appendChild(tr);
   });
 
-  if (vendedores.length > 0) {
-    document.getElementById("frase-p7").textContent =
-      vendedores[0].ciudad + " concentra al vendedor con mayores ventas: R$ " + formatearNumero(vendedores[0].ventas, 0) + ".";
+  // Frase de lectura
+  let frase = "";
+  if (lista.length > 0) {
+    frase =
+      "El vendedor " +
+      (lista[0].id_vendedor || "").substring(0, 8) +
+      " es quien m\u00e1s vende con " +
+      formatoMoneda(lista[0].ventas) +
+      " y " +
+      formatoNumero(lista[0].pedidos, 0) +
+      " pedidos.";
   }
+  document.getElementById("frase-p7").textContent = frase;
 }
 
-function escapeHtml(texto) {
-  if (!texto) return "";
-  const div = document.createElement("div");
-  div.textContent = texto;
-  return div.innerHTML;
+/* ---------- Renderizado principal ---------- */
+
+function renderizarDatos(datos) {
+  datosActuales = datos;
+
+  // Fecha de consulta
+  const hoy = new Date();
+  fechaConsulta.textContent =
+    hoy.toLocaleDateString("es-CO") + " " + hoy.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+
+  // Indicadores
+  renderIndicadores(datos.indicadores || {});
+
+  // Preguntas
+  const preguntasCont = document.getElementById("preguntas");
+  preguntasCont.innerHTML = "";
+
+  renderPregunta1(datos);
+  renderPregunta2(datos);
+  renderPregunta3(datos);
+  renderPregunta4(datos);
+  renderPregunta5(datos);
+  renderPregunta6(datos);
+  renderPregunta7(datos);
+
+  // Mostrar contenido, ocultar cargando
+  contenedorCargando.style.display = "none";
+  avisoError.style.display = "none";
+  contenidoPrincipal.style.display = "block";
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  cargarFiltros();
-  cargarDatos();
+function cargarDatos() {
+  contenedorCargando.style.display = "block";
+  contenidoPrincipal.style.display = "none";
+  avisoError.style.display = "none";
 
-  document.getElementById("filtro-anio").addEventListener("change", cargarDatos);
-  document.getElementById("filtro-estado").addEventListener("change", cargarDatos);
-  document.getElementById("btn-limpiar").addEventListener("click", () => {
-    document.getElementById("filtro-anio").value = "";
-    document.getElementById("filtro-estado").value = "";
+  const params = new URLSearchParams(obtenerParametrosFiltro());
+  const url = "/api/datos?" + params.toString();
+
+  fetch(url)
+    .then((resp) => {
+      if (!resp.ok) {
+        throw new Error("Error del servidor");
+      }
+      return resp.json();
+    })
+    .then((datos) => {
+      if (datos.error) {
+        throw new Error(datos.error);
+      }
+      renderizarDatos(datos);
+    })
+    .catch(() => {
+      contenedorCargando.style.display = "none";
+      contenidoPrincipal.style.display = "none";
+      avisoError.style.display = "block";
+    });
+}
+
+/* ---------- Inicializaci\u00f3n ---------- */
+
+function init() {
+  // Cargar filtros
+  fetch("/api/filtros")
+    .then((resp) => resp.json())
+    .then((filtros) => {
+      poblarFiltros(filtros);
+      // Cargar datos iniciales
+      cargarDatos();
+    })
+    .catch(() => {
+      contenedorCargando.style.display = "none";
+      avisoError.style.display = "block";
+    });
+
+  // Eventos de filtros
+  filtroAnio.addEventListener("change", cargarDatos);
+  filtroEstado.addEventListener("change", cargarDatos);
+  btnLimpiar.addEventListener("click", () => {
+    filtroAnio.value = "";
+    filtroEstado.value = "";
     cargarDatos();
   });
-});
+}
+
+init();

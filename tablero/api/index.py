@@ -1,7 +1,7 @@
-import sys
 import os
+import sys
 
-# Añadir la raíz del proyecto al path para poder importar tablero.app
+# Agregar la carpeta padre de 'tablero' al path para permitir importar tablero.app
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from tablero.app import create_app

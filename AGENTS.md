@@ -101,3 +101,50 @@ Reglas del tablero:
 - Una conexión por petición, con sslmode=require, que se cierra al terminar. Sin sentencias preparadas.
 - Las librerías se instalan con uv add. En tablero/requirements.txt van solo las que el tablero necesita en Vercel: flask, psycopg2-binary y python-dotenv. Nunca duckdb ni pandas.
 - En local el tablero se inicia con uv run. Nunca se usa pip.
+
+# Secretos y conexión a Supabase
+- La cadena de conexión a la base de datos de Supabase está en el archivo .env, en la variable DATABASE_URL. Se lee con python-dotenv.
+- Nunca escriba la cadena ni la contraseña dentro del código, de los reportes ni del chat. Nunca muestre el contenido de .env.
+- El archivo .env, el archivo olist.duckdb y la carpeta Insumos nunca se suben a GitHub.
+- Toda conexión a Supabase usa sslmode=require, se abre para la consulta y se cierra al terminar.
+
+# Tablero analítico Olist
+Un tablero web profesional en Python con Flask y arquitectura MVC que responde 7 preguntas de negocio sobre el marketplace Olist. No lleva agentes de IA adentro. Lee siempre del esquema estrella de Supabase (PostgreSQL) usando DATABASE_URL, tanto en local como publicado en Vercel. No lee olist.duckdb.
+
+Las 7 preguntas de negocio:
+1. ¿Cuánto vendemos y cómo evolucionan las ventas mes a mes?
+2. ¿Qué categorías concentran las ventas? (Pareto)
+3. ¿En qué estados de Brasil están nuestros clientes?
+4. ¿Cómo pagan los clientes?
+5. ¿Entregamos a tiempo?
+6. ¿Qué tan satisfechos quedan los clientes y cuánto pesa una entrega tardía?
+7. ¿Quiénes son los vendedores que más venden?
+
+Definiciones de negocio (obligatorias):
+- Ventas = suma de precio de estrella.hechos_ventas. El flete se muestra aparte.
+- Pedidos = cantidad de id_pedido distintos en hechos_ventas.
+- Ticket promedio = ventas dividido entre pedidos.
+- Clientes = cantidad de id_cliente_unico distintos.
+- Las preguntas 4, 5 y 6 se calculan por pedido, no por producto: primero se obtiene la lista de pedidos distintos de hechos_ventas (con los filtros aplicados) y luego se une con dim_pedido. Nunca se cuenta un pedido dos veces.
+- Entrega tardía y días de entrega se calculan solo sobre pedidos que tienen dias_entrega.
+- Moneda: reales brasileiros (R$). Números con punto para miles y coma para decimales.
+
+Filtros del tablero: año de la compra (Todos, 2016, 2017, 2018) y estado del cliente (Todos y cada estado). Todos los indicadores y gráficos responden a los filtros.
+
+Estructura (todo dentro de la carpeta tablero, para publicarla sola en Vercel):
+tablero/app/__init__.py            crea la aplicación Flask (función create_app)
+tablero/app/models/db.py           conexión a Supabase
+tablero/app/models/consultas.py    una función por pregunta de negocio
+tablero/app/controllers/           rutas de Flask
+tablero/app/views/templates/       páginas HTML
+tablero/app/static/css y js        estilos y gráficos
+tablero/api/index.py               punto de entrada para Vercel
+tablero/vercel.json                configuración de Vercel
+tablero/requirements.txt           librerías para Vercel
+tablero/iniciar_local.py           inicia el tablero en http://localhost:5000
+
+Reglas del tablero:
+- Solo consultas de lectura (SELECT) con parámetros. Nunca se arma SQL pegando texto del usuario.
+- Una conexión por petición, con sslmode=require, que se cierra al terminar. Sin sentencias preparadas.
+- Las librerías se instalan con uv add. En tablero/requirements.txt van solo las que el tablero necesita en Vercel: flask, psycopg2-binary y python-dotenv. Nunca duckdb ni pandas.
+- En local el tablero se inicia con uv run. Nunca se usa pip.
